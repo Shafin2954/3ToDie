@@ -7,6 +7,8 @@ import { BookIcon, PlusIcon, SoundIcon } from "./components/Icons";
 import { ConnectionBanner, Lobby, OnlineHome, RoomPanel } from "./components/Online";
 import { Setup, type SetupMode } from "./components/Setup";
 import { PLAYER_META, type Seat, defaultSeats, isBot } from "./game/players";
+import { DEFAULT_THEME, themeById } from "./game/themes";
+import { ThemePicker } from "./components/ThemePicker";
 import { load, save } from "./game/storage";
 import {
   type Action,
@@ -228,9 +230,21 @@ export default function App() {
   }
 
   const inRoom = screen === "online" && !!room;
+  const theme = themeById(prefs.board ?? DEFAULT_THEME);
 
   return (
-    <div className="app" style={{ "--accent": accent !== null ? PLAYER_META[accent].color : "#8b8fa3" } as CSSProperties}>
+    <div
+      className="app"
+      style={
+        {
+          "--accent": accent !== null ? PLAYER_META[accent].color : "#8b8fa3",
+          "--sq-light": theme.light,
+          "--sq-dark": theme.dark,
+          "--coord-light": theme.coordOnLight,
+          "--coord-dark": theme.coordOnDark,
+        } as CSSProperties
+      }
+    >
       <div className="ambient" aria-hidden="true">
         {PLAYERS.map((p) => (
           <span
@@ -273,6 +287,7 @@ export default function App() {
               {confirmLeave ? (view?.role === "host" ? "Close room for all?" : "Leave game?") : view?.role === "host" ? "Close room" : "Leave"}
             </button>
           )}
+          <ThemePicker value={theme.id} onChange={(id) => setPrefs((p) => ({ ...p, board: id }))} />
           <button type="button" className="icon-btn" onClick={() => setShowRules(true)} aria-label="How to play">
             <BookIcon />
           </button>

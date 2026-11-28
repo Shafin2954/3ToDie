@@ -22,6 +22,8 @@ const REASON_TEXT: Record<string, string> = {
 export interface Prefs {
   sound: boolean;
   autoRotate: boolean;
+  /** Board colour theme id (see game/themes). */
+  board?: string;
 }
 
 interface Props {

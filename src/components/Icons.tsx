@@ -83,3 +83,11 @@ export const ChevronIcon = ({ dir }: { dir: "left" | "right" }) => (
     <path d={dir === "left" ? "M15 5l-7 7 7 7" : "M9 5l7 7-7 7"} />
   </Icon>
 );
+
+export const BoardIcon = () => (
+  <Icon>
+    <rect x="3.5" y="3.5" width="17" height="17" rx="2.5" />
+    <path d="M3.5 12h17M12 3.5v17" />
+    <path d="M3.5 3.5h8.5v8.5H3.5zM12 12h8.5v8.5H12z" fill="currentColor" stroke="none" opacity="0.45" />
+  </Icon>
+);

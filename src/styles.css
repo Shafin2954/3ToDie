@@ -468,11 +468,11 @@ button {
 }
 
 .sq.light .coord {
-  color: #5d7757;
+  color: var(--coord-light, #4d6647);
 }
 
 .sq.dark .coord {
-  color: #dbe6d6;
+  color: var(--coord-dark, #d1e0cd);
 }
 
 .promo-dot {
@@ -2528,4 +2528,73 @@ button.moves-cell.is-shown {
 @keyframes nudge {
   25% { transform: translateX(-4px); }
   75% { transform: translateX(4px); }
+}
+
+/* ─── Board theme picker ─────────────────────────────────────────────────── */
+.theme-picker {
+  position: relative;
+}
+
+.theme-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 70;
+  width: 190px;
+  padding: 8px;
+  border-radius: 14px;
+  background: var(--bg-raise);
+  border: 1px solid var(--line-2);
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+  animation: pop-in 160ms var(--ease);
+}
+
+.theme-pop-title {
+  margin: 4px 8px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.theme-opt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-2);
+  text-align: left;
+}
+
+.theme-opt:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.theme-opt.on {
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line-2);
+}
+
+.theme-swatch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 5px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+}
+
+.theme-swatch i {
+  display: block;
 }
