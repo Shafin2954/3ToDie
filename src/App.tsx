@@ -62,6 +62,11 @@ export default function App() {
 
   const setPrefs = useCallback((fn: (p: Prefs) => Prefs) => setPrefsState(fn), []);
   useEffect(() => save("3todie:prefs", prefs), [prefs]);
+  // A new screen (setup → game, lobby → game, …) always starts at the top.
+  const inGame = screen === "online" ? (view?.phase ?? "lobby") : screen;
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [inGame]);
   useEffect(() => persistSession(session), [session]);
   useEffect(() => save("3todie:name", name), [name]);
 

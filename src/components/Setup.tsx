@@ -87,11 +87,21 @@ export function Setup({ mode, onMode, online, initialSeats, initialTimeControl, 
         </div>
         {mode === "local" && (
           <div className="presets" role="group" aria-label="Presets">
-            {PRESETS.map((p) => (
-              <button key={p.label} type="button" className="chip" onClick={() => setSeats(p.seats())}>
-                {p.label}
-              </button>
-            ))}
+            {PRESETS.map((p) => {
+              // A preset is "selected" while the seats still have its mix of players and bots.
+              const on = p.seats().every((x, i) => x.kind === seats[i].kind);
+              return (
+                <button
+                  key={p.label}
+                  type="button"
+                  className={`chip${on ? " on" : ""}`}
+                  aria-pressed={on}
+                  onClick={() => setSeats(p.seats())}
+                >
+                  {p.label}
+                </button>
+              );
+            })}
           </div>
         )}
         {mode === "local" && <ClockPicker value={timeControl} onChange={setTimeControl} />}

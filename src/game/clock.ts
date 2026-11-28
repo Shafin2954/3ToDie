@@ -55,3 +55,11 @@ export function formatClock(ms: number): string {
 }
 
 export const LOW_TIME_MS = 20_000;
+
+/** When to warn a player about their clock: 10% of the starting time, between 10 s and 60 s. */
+export function warnAtMs(initial: number): number {
+  return Math.min(60_000, Math.max(10_000, Math.round(initial * 0.1)));
+}
+
+/** Final warning, if the first one came earlier. */
+export const CRITICAL_MS = 10_000;

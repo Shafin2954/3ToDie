@@ -3,11 +3,12 @@ import { type Player, PLAYERS } from "../engine/board";
 import { chooseMove } from "../engine/bot";
 import { type GameState, type Move, isInCheck } from "../engine/rules";
 import { PLAYER_META, isBot, seatName } from "../game/players";
-import { playSound } from "../game/sound";
+import { buzz, playSound } from "../game/sound";
+import { CRITICAL_MS, warnAtMs } from "../game/clock";
 import { type Action, type Session, current } from "../game/store";
 import { Board } from "./Board";
 import { GameOverDialog, type Toast, Toasts } from "./Dialogs";
-import { Sidebar } from "./Sidebar";
+import { SelfClock, type SelfClockData, Sidebar } from "./Sidebar";
 
 const BOT_DELAY_MS = 650;
 
@@ -208,15 +209,33 @@ export function GameView(props: Props) {
 
   // ── The big centred clock: mine if I hold one seat, otherwise the player on move.
   const selfPlayer: Player | null = myPlayers.length === 1 ? myPlayers[0] : state.result ? null : state.turn;
-  const selfClock =
-    clocks && selfPlayer !== null && state.alive[selfPlayer]
+  const selfClock: SelfClockData | null =
+    clocks && selfPlayer !== null && state.alive[selfPlayer] && session.timeControl
       ? {
           player: selfPlayer,
           ms: clocks[selfPlayer],
           running: !state.result && state.turn === selfPlayer && !clockPaused,
           label: myPlayers.length === 1 ? "Your clock" : `${seatName(seats, selfPlayer)} · on move`,
+          lowAt: warnAtMs(session.timeControl.initial),
         }
       : null;
+
+  // ── Low-time warnings for this device's players: sound + vibration, once per threshold per turn.
+  const warned = useRef<{ state: GameState | null; level: number }>({ state: null, level: 0 });
+  if (warned.current.state !== state) warned.current = { state, level: 0 };
+  if (clocks && session.timeControl && humanTurn && !reviewing) {
+    const left = clocks[state.turn];
+    const first = warnAtMs(session.timeControl.initial);
+    const level = left <= CRITICAL_MS ? 2 : left <= first ? 1 : 0;
+    if (level > warned.current.level) {
+      // A turn that *starts* already below a threshold only warns about the most urgent one.
+      warned.current.level = level;
+      queueMicrotask(() => {
+        if (prefs.sound) playSound(level === 2 ? "critical" : "lowtime");
+        buzz(level === 2 ? [180, 90, 180, 90, 180] : [220, 120, 220]);
+      });
+    }
+  }
 
   const onMove = useCallback(
     (move: Move) => submit({ type: "move", move, elapsed: (pausedAt.current ?? Date.now()) - anchor.current.start }, state),
@@ -247,6 +266,7 @@ export function GameView(props: Props) {
         clocks={clocks}
         onMove={onMove}
       />
+      {selfClock && <SelfClock clock={selfClock} className="under-board" />}
       <Sidebar
         state={state}
         seats={seats}

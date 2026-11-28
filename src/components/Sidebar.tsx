@@ -20,7 +20,7 @@ interface Props {
     onLive: () => void;
     onJump: (recordIndex: number) => void;
   };
-  selfClock: { player: Player; ms: number; running: boolean; label: string } | null;
+  selfClock: SelfClockData | null;
   canResign: boolean;
   allBots: boolean;
   paused: boolean;
@@ -114,16 +114,7 @@ export function Sidebar(props: Props) {
         </div>
       </section>
 
-      {sc && (
-        <section
-          className={`self-clock${sc.running ? " running" : ""}${sc.ms < LOW_TIME_MS ? " low" : ""}`}
-          style={{ "--pc": PLAYER_META[sc.player].color, "--pc-ink": PLAYER_META[sc.player].text } as CSSProperties}
-          aria-label={`${sc.label}: ${formatClock(sc.ms)}`}
-        >
-          <span className="self-clock-label">{sc.label}</span>
-          <span className="self-clock-time">{formatClock(sc.ms)}</span>
-        </section>
-      )}
+      {sc && <SelfClock clock={sc} className="in-sidebar" />}
 
       <section className={`review-nav${review.reviewing ? " is-reviewing" : ""}`} aria-label="Step through moves">
         <button
@@ -203,7 +194,7 @@ export function Sidebar(props: Props) {
             </div>
             <div className="moves-list" ref={listRef}>
               {rows.length === 0 ? (
-                <p className="moves-empty">Moves will appear here. White opens.</p>
+                <p className="moves-empty">Moves will appear here. {PLAYER_META[0].label} opens.</p>
               ) : (
                 rows.map((row) => (
                   <div key={row.n} className="moves-row">
@@ -287,6 +278,28 @@ export function Sidebar(props: Props) {
         )}
       </section>
     </aside>
+  );
+}
+
+export interface SelfClockData {
+  player: Player;
+  ms: number;
+  running: boolean;
+  label: string;
+  /** Below this, the clock shows its low-time state. */
+  lowAt: number;
+}
+
+/** The big clock for this device's player. Shown in the sidebar on desktop, under the board on phones. */
+export function SelfClock({ clock, className }: { clock: SelfClockData; className: string }) {
+  return (
+    <section
+      className={`self-clock ${className}${clock.running ? " running" : ""}${clock.ms < clock.lowAt ? " low" : ""}`}
+      aria-label={`${clock.label}: ${formatClock(clock.ms)}`}
+    >
+      <span className="self-clock-label">{clock.label}</span>
+      <span className="self-clock-time">{formatClock(clock.ms)}</span>
+    </section>
   );
 }
 
