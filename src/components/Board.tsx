@@ -108,6 +108,7 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
     const options = targets.get(to);
     if (!options || selected !== from) return false;
     if (options.length > 1 && options[0].promotion) {
+      armed.current = null;
       setPromo({ state, from, to });
       return true;
     }
@@ -175,6 +176,22 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
     }
   }
 
+  // The tap that opens the picker can finish (pointerup → click) on top of the
+  // picker that just appeared. Only act on presses that *started* on a picker button;
+  // keyboard activation (click with detail 0) is always allowed.
+  const armed = useRef<string | null>(null);
+  const pickerPress = (key: string, action: () => void) => ({
+    onPointerDown: () => {
+      armed.current = key;
+    },
+    onClick: (e: React.MouseEvent) => {
+      const fromKeyboard = e.detail === 0;
+      if (!fromKeyboard && armed.current !== key) return;
+      armed.current = null;
+      action();
+    },
+  });
+
   function choosePromotion(type: PromotionType) {
     if (!activePromo) return;
     const move = targets.get(activePromo.to)?.find((m) => m.promotion === type);
@@ -195,6 +212,10 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
         onPointerMove={onPointerMove}
         onPointerUp={(e) => endDrag(e, false)}
         onPointerCancel={(e) => endDrag(e, true)}
+        // The board works purely with pointer events. Cancelling touchend stops the browser's
+        // follow-up "click", which could otherwise land on a dialog that a tap just opened
+        // (promotion picker, game over).
+        onTouchEnd={(e) => e.preventDefault()}
         onContextMenu={(e) => e.preventDefault()}
         role="group"
         aria-label="Four-player chess board"
@@ -295,13 +316,13 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
             <p className="promo-title">Promote to</p>
             <div className="promo-options">
               {(["Q", "R", "B", "N"] as PromotionType[]).map((t) => (
-                <button key={t} type="button" className="promo-btn" onClick={() => choosePromotion(t)}>
+                <button key={t} type="button" className="promo-btn" {...pickerPress(t, () => choosePromotion(t))}>
                   <PieceIcon type={t} player={state.turn} onDark />
                   <span>{{ Q: "Queen", R: "Rook", B: "Bishop", N: "Knight" }[t]}</span>
                 </button>
               ))}
             </div>
-            <button type="button" className="promo-cancel" onClick={() => setPromo(null)}>
+            <button type="button" className="promo-cancel" {...pickerPress("cancel", () => setPromo(null))}>
               Cancel
             </button>
           </div>
