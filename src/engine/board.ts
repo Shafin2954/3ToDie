@@ -4,13 +4,13 @@
  * The board is a 14×14 grid with the four 3×3 corners removed (160 squares).
  * Squares are indexed `row * 14 + col`, with row 0 at the top and col 0 at the left.
  *
- *            Yellow (2)
+ *            Black (2)
  *           ┌────────┐
- *   Blue (1)│        │Green (3)
+ *   Blue (1)│        │Ivory (3)
  *           └────────┘
- *             Red (0)
+ *            White (0)
  *
- * Turn order is clockwise: Red → Blue → Yellow → Green.
+ * Turn order is clockwise: White → Blue → Black → Ivory.
  */
 
 export type Player = 0 | 1 | 2 | 3;
@@ -44,10 +44,10 @@ export const sqAt = (r: number, c: number) => r * SIZE + c;
 
 /** Direction a player's pawns move, as [dRow, dCol]. */
 export const FORWARD: readonly (readonly [number, number])[] = [
-  [-1, 0], // Red moves up
+  [-1, 0], // White moves up
   [0, 1], // Blue moves right
-  [1, 0], // Yellow moves down
-  [0, -1], // Green moves left
+  [1, 0], // Black moves down
+  [0, -1], // Ivory moves left
 ];
 
 /** A player's right-hand side when facing forward. */

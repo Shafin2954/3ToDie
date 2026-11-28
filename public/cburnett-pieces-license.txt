@@ -1,6 +1,7 @@
 Chess piece artwork ("cburnett" set)
 Source: Wikimedia Commons, File:Chess_klt45.svg, Chess_qlt45.svg, Chess_rlt45.svg,
-        Chess_blt45.svg, Chess_nlt45.svg, Chess_plt45.svg
+        Chess_blt45.svg, Chess_nlt45.svg, Chess_plt45.svg and the matching dark set
+        (Chess_kdt45.svg ... Chess_pdt45.svg)
 Author: Colin M.L. Burnett (https://commons.wikimedia.org/wiki/User:Cburnett)
 
 The author releases these files under a choice of the GFDL, the BSD license, or the
@@ -32,6 +33,6 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-Modifications in this project: the light-piece outlines are used for all four
-armies, with fill and stroke colours replaced by CSS variables so each player's
-pieces can be recoloured; markup reformatted.
+Modifications in this project: the light set is used for the White, Ivory and Blue
+armies and the dark set for the Black army, with fill, outline and detail colours
+replaced by CSS variables so each army can be recoloured; markup reformatted.

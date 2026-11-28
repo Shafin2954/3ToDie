@@ -108,7 +108,7 @@ export function Sidebar(props: Props) {
         </div>
         <div className="moves-list" ref={listRef}>
           {rows.length === 0 ? (
-            <p className="moves-empty">Moves will appear here. Red opens.</p>
+            <p className="moves-empty">Moves will appear here. White opens.</p>
           ) : (
             rows.map((row, i) => (
               <div key={row.n} className={`moves-row${i === rows.length - 1 ? " latest" : ""}`}>

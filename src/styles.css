@@ -303,7 +303,7 @@ button {
 
 .toggle input:checked + .toggle-track .toggle-thumb {
   transform: translateX(14px);
-  background: #fff;
+  background: var(--ink);
 }
 
 .toggle input:focus-visible + .toggle-track {
@@ -393,7 +393,7 @@ button {
 
 .sq-last {
   inset: 0;
-  opacity: 0.4;
+  background: rgba(214, 222, 60, 0.5);
 }
 
 .sq-selected {
@@ -1022,10 +1022,7 @@ button {
 
 .setup-title em {
   font-style: italic;
-  background: linear-gradient(90deg, #ec5b5f, #f3c443 35%, #41b882 65%, #5b8cf5);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
+  color: #e3bf6b;
   padding-right: 0.08em;
 }
 
@@ -1174,13 +1171,9 @@ button {
 }
 
 .segmented button.on {
-  background: color-mix(in srgb, var(--pc) 85%, #000);
-  color: #fff;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-}
-
-.seat[data-player="2"] .segmented button.on {
+  background: var(--pc);
   color: var(--ink);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
 .mini-board {
@@ -1821,19 +1814,15 @@ kbd {
 }
 
 .seat-take {
-  background: color-mix(in srgb, var(--pc) 85%, #000);
+  background: var(--pc);
   border-color: transparent;
-  color: #fff;
+  color: var(--ink);
   font-weight: 600;
 }
 
 .seat-take:hover:not(:disabled) {
-  background: var(--pc);
+  background: color-mix(in srgb, var(--pc) 85%, #fff);
   border-color: transparent;
-}
-
-.lobby-seat[data-player="2"] .seat-take {
-  color: var(--ink);
 }
 
 .segmented.four {
@@ -2237,11 +2226,6 @@ kbd {
 }
 
 .corner-clock.running {
-  color: #fff;
-  background: color-mix(in srgb, var(--pc) 55%, #000);
-}
-
-.corner[data-player="2"] .corner-clock.running {
   color: var(--ink);
   background: var(--pc);
 }
@@ -2274,8 +2258,8 @@ kbd {
 }
 
 .standing-clock.running {
-  color: #fff;
-  background: color-mix(in srgb, var(--pc) 55%, #000);
+  color: var(--ink);
+  background: var(--pc);
 }
 
 .standing-clock.low {

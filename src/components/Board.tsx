@@ -98,7 +98,6 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
     return set;
   }, [state]);
 
-  const lastMover = state.history.at(-1)?.player ?? null;
 
   const ownPiece = (sq: number) => {
     const pc = state.board[sq];
@@ -222,8 +221,8 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
                   target ? "target" : "",
                 ].join(" ")}
               >
-                {isLast && lastMover !== null && (
-                  <span className="sq-last" style={{ background: PLAYER_META[lastMover].color }} />
+                {isLast && (
+                  <span className="sq-last" />
                 )}
                 {selected === sq && <span className="sq-selected" />}
                 {checkedKings.has(sq) && <span className="sq-check" />}
@@ -248,7 +247,7 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
                 style={{ transform: `translate(${colOf(sq) * 100}%, ${rowOf(sq) * 100}%)` }}
               >
                 <div className="piece-inner">
-                  <PieceIcon type={pc.type} fill={PLAYER_META[pc.owner].color} dead={dead} />
+                  <PieceIcon type={pc.type} player={pc.owner} dead={dead} />
                 </div>
               </div>
             );
@@ -278,10 +277,7 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
             transform: `translate(${activeDrag.x}px, ${activeDrag.y}px) translate(-50%, -50%)`,
           }}
         >
-          <PieceIcon
-            type={state.board[activeDrag.from]!.type}
-            fill={PLAYER_META[state.board[activeDrag.from]!.owner].color}
-          />
+          <PieceIcon type={state.board[activeDrag.from]!.type} player={state.board[activeDrag.from]!.owner} />
         </div>
       )}
 
@@ -297,7 +293,7 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
             <div className="promo-options">
               {(["Q", "R", "B", "N"] as PromotionType[]).map((t) => (
                 <button key={t} type="button" className="promo-btn" onClick={() => choosePromotion(t)}>
-                  <PieceIcon type={t} fill={turnColor} />
+                  <PieceIcon type={t} player={state.turn} onDark />
                   <span>{{ Q: "Queen", R: "Rook", B: "Bishop", N: "Knight" }[t]}</span>
                 </button>
               ))}

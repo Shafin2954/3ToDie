@@ -72,7 +72,7 @@ export function CornerCard({ player, seat, state, inCheck, thinking, offline, cl
     >
       <div className="corner-inner">
         <div className="corner-avatar">
-          <PieceIcon type="K" fill={meta.color} dead={!!out} />
+          <PieceIcon type="K" player={player} dead={!!out} onDark />
         </div>
         <div className="corner-name" title={name}>
           {name}

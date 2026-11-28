@@ -195,7 +195,7 @@ export function Lobby({ view, room, onLeave }: LobbyProps) {
             >
               <div className="seat-head">
                 <span className="seat-avatar">
-                  <PieceIcon type="K" fill={meta.color} dead={slot.kind === "open"} />
+                  <PieceIcon type="K" player={p} dead={slot.kind === "open"} onDark />
                 </span>
                 <div className="seat-who">
                   <p className="seat-color">{title}</p>

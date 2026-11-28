@@ -2,16 +2,25 @@ import type { Player } from "../engine/board";
 import type { BotLevel } from "../engine/bot";
 
 export interface PlayerMeta {
-  key: "red" | "blue" | "yellow" | "green";
+  key: "white" | "blue" | "black" | "ivory";
   label: string;
+  /** Accent colour for this player in the interface (always readable on the dark UI). */
   color: string;
+  /** Fill colour of this player's pieces. */
+  piece: string;
+  /** Use the dark piece artwork (filled body, light detail lines). */
+  dark: boolean;
 }
 
+/**
+ * Turn order alternates light and dark armies: White → Blue → Black → Ivory.
+ * White faces Black and Blue faces Ivory, as in classic chess.
+ */
 export const PLAYER_META: readonly PlayerMeta[] = [
-  { key: "red", label: "Red", color: "#ec5b5f" },
-  { key: "blue", label: "Blue", color: "#5b8cf5" },
-  { key: "yellow", label: "Yellow", color: "#f3c443" },
-  { key: "green", label: "Green", color: "#41b882" },
+  { key: "white", label: "White", color: "#ecebe6", piece: "#fbfaf7", dark: false },
+  { key: "blue", label: "Blue", color: "#7da2e0", piece: "#5f8bd3", dark: false },
+  { key: "black", label: "Black", color: "#a3a9b4", piece: "#2b2c31", dark: true },
+  { key: "ivory", label: "Ivory", color: "#dcc79a", piece: "#d9c597", dark: false },
 ];
 
 export type SeatKind = "human" | BotLevel;

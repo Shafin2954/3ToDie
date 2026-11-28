@@ -84,11 +84,11 @@ export function GameOverDialog({
     <Modal onClose={onClose} label="Game over" className="gameover">
       <div className="gameover-crown" style={{ "--pc": color } as CSSProperties}>
         {winner !== null ? (
-          <PieceIcon type="K" fill={color} />
+          <PieceIcon type="K" player={winner} onDark />
         ) : (
           <div className="draw-kings">
             {survivors.map((p) => (
-              <PieceIcon key={p} type="K" fill={PLAYER_META[p].color} />
+              <PieceIcon key={p} type="K" player={p} onDark />
             ))}
           </div>
         )}
@@ -150,8 +150,8 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
         <section>
           <h3>The board</h3>
           <p>
-            Fourteen squares across with the corners cut away — 160 squares in all. Red, Blue, Yellow
-            and Green each start on their own arm and move in clockwise order, Red first.
+            Fourteen squares across with the corners cut away — 160 squares in all. White, Blue, Black
+            and Ivory each start on their own arm and move in clockwise order, White first.
           </p>
         </section>
         <section>

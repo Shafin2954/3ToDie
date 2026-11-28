@@ -114,7 +114,7 @@ export function Setup({ mode, onMode, online, initialSeats, initialTimeControl, 
             >
               <div className="seat-head">
                 <span className="seat-avatar">
-                  <PieceIcon type="K" fill={meta.color} />
+                  <PieceIcon type="K" player={p} onDark />
                 </span>
                 <div>
                   <p className="seat-color">{meta.label}</p>

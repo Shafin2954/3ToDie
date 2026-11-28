@@ -160,7 +160,7 @@ describe("check and legality", () => {
     put(s.board, 0, 6, "K", 2);
     put(s.board, 6, 13, "K", 3);
     put(s.board, 11, 4, "Q", 2); // covers d2, e2 and e1 without giving check
-    // Green plays a quiet move; red then has no safe squares but is not in check.
+    // Player 3 plays a quiet move; player 0 then has no safe squares but is not in check.
     const quiet = legalMoves(s, 3).find((m) => m.from === sqAt(6, 13) && m.to === sqAt(5, 13))!;
     expect(quiet).toBeDefined();
     const before = isInCheck(s, 0);
