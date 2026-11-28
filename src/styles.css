@@ -475,6 +475,21 @@ button {
   color: #dbe6d6;
 }
 
+.promo-dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1.15cqw;
+  height: 1.15cqw;
+  min-width: 6px;
+  min-height: 6px;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: #2b3a2a;
+  box-shadow: 0 0 0 0.3cqw rgba(241, 239, 233, 0.75);
+  pointer-events: none;
+}
+
 /* ─── Pieces ─────────────────────────────────────────────────────────────── */
 .pieces {
   position: absolute;

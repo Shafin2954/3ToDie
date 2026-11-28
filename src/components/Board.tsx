@@ -234,6 +234,9 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
           })}
         </div>
 
+        {/* Every army promotes on crossing the centre line; the dot marks where those lines meet. */}
+        <span className="promo-dot" aria-hidden="true" />
+
         <div className="pieces" aria-hidden="true">
           {state.board.map((pc, sq) => {
             if (!pc) return null;

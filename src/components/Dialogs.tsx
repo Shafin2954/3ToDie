@@ -158,7 +158,8 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
           <h3>Pieces</h3>
           <p>
             Every piece moves as in classic chess. Pawns march away from their owner and promote on
-            reaching the <strong>8th rank</strong> — the centre line of the board.
+            reaching the <strong>8th rank</strong> — just past the centre of the board, marked by the dot
+            in the middle.
           </p>
         </section>
         <section>
