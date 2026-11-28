@@ -27,7 +27,19 @@ export interface Move {
   castle?: Castle;
 }
 
-export type EliminationReason = "checkmate" | "stalemate" | "resigned" | "king captured";
+export type EliminationReason = "checkmate" | "stalemate" | "resigned" | "king captured" | "timed out";
+
+/** A clock setting, in milliseconds. */
+export interface TimeControl {
+  initial: number;
+  increment: number;
+}
+
+export interface Clock {
+  /** Time left for each player, as of the start of the current turn. */
+  remaining: [number, number, number, number];
+  increment: number;
+}
 
 export interface Elimination {
   player: Player;
@@ -63,6 +75,8 @@ export interface GameState {
   quietPlies: number;
   lastMove: { from: number; to: number } | null;
   result: GameResult | null;
+  /** Null when the game is untimed. */
+  clock: Clock | null;
 }
 
 /** Points for capturing a piece belonging to a player still in the game. */
@@ -76,8 +90,14 @@ export function pointsFor(piece: Piece): number {
   return PIECE_POINTS[piece.type];
 }
 
-export function newGame(): GameState {
+export function newGame(timeControl: TimeControl | null = null): GameState {
   return {
+    clock: timeControl
+      ? {
+          remaining: [timeControl.initial, timeControl.initial, timeControl.initial, timeControl.initial],
+          increment: timeControl.increment,
+        }
+      : null,
     board: initialBoard(),
     turn: 0,
     alive: [true, true, true, true],
@@ -435,7 +455,17 @@ function cloneState(state: GameState): GameState {
     scores: [...state.scores] as GameState["scores"],
     history: state.history.slice(),
     eliminations: state.eliminations.slice(),
+    clock: state.clock
+      ? { ...state.clock, remaining: [...state.clock.remaining] as Clock["remaining"] }
+      : null,
   };
+}
+
+/** Charges the player on move for `elapsed` ms and adds their increment. */
+function chargeClock(s: GameState, p: Player, elapsed: number) {
+  if (!s.clock) return;
+  const spent = Math.max(0, Math.round(elapsed));
+  s.clock.remaining[p] = Math.max(0, s.clock.remaining[p] - spent) + s.clock.increment;
 }
 
 const sameMove = (a: Move, b: Move) =>
@@ -445,13 +475,14 @@ const sameMove = (a: Move, b: Move) =>
  * Plays a move for the player on turn. Throws if the move is illegal, so callers
  * should only pass moves taken from `legalMoves`.
  */
-export function applyMove(state: GameState, move: Move): GameState {
+export function applyMove(state: GameState, move: Move, elapsed = 0): GameState {
   if (state.result) throw new Error("The game is over");
   const p = state.turn;
   const legal = legalMoves(state, p).find((m) => sameMove(m, move));
   if (!legal) throw new Error(`Illegal move ${squareName(move.from)}-${squareName(move.to)}`);
 
   const s = cloneState(state);
+  chargeClock(s, p, elapsed);
   const piece = state.board[legal.from]!;
   const captured = state.board[legal.to];
   s.board = playOnBoard(state.board, legal);
@@ -492,6 +523,16 @@ export function resign(state: GameState): GameState {
   if (state.result) return state;
   const s = cloneState(state);
   eliminate(s, state.turn, "resigned", null);
+  passTurn(s, state.turn);
+  return s;
+}
+
+/** The player on turn has run out of time and is knocked out. */
+export function timeout(state: GameState): GameState {
+  if (state.result || !state.clock) return state;
+  const s = cloneState(state);
+  s.clock!.remaining[state.turn] = 0;
+  eliminate(s, state.turn, "timed out", null);
   passTurn(s, state.turn);
   return s;
 }

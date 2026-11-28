@@ -1,75 +1,99 @@
 import type { PieceType } from "../engine/board";
 
 /**
- * An original, flat-shaded piece set drawn on a 45×45 grid.
- * Every piece shares the same plinth so the set reads as one family.
+ * An original Staunton-style piece set drawn on a 100×100 grid.
+ * Pieces share a two-tier base so the set reads as one family; a horizontal
+ * gradient gives them a turned, rounded look.
  */
 
-const PLINTH = "M11.5 35.5h22a1.8 1.8 0 0 1 1.8 1.8v1.4a1.8 1.8 0 0 1-1.8 1.8h-22a1.8 1.8 0 0 1-1.8-1.8v-1.4a1.8 1.8 0 0 1 1.8-1.8z";
-
 interface Shape {
+  /** Filled shapes, drawn back to front. */
   body: string[];
-  /** Detail strokes drawn on top of the fill. */
+  /** Filled circles: [cx, cy, r]. */
+  balls?: [number, number, number][];
+  /** Detail strokes on top of the fill. */
   lines?: string[];
+  /** Small solid details (eye, nostril): [cx, cy, r]. */
   dots?: [number, number, number][];
-  eye?: [number, number];
 }
+
+const BASE = "M20 92a4 4 0 0 1-4-4v-1.5a4 4 0 0 1 4-4h60a4 4 0 0 1 4 4V88a4 4 0 0 1-4 4z";
+const RING = "M26 82.5c0-3 2-5 5-5h38c3 0 5 2 5 5z";
+const SMALL_BASE = "M24 92a4 4 0 0 1-4-4v-1.5a4 4 0 0 1 4-4h52a4 4 0 0 1 4 4V88a4 4 0 0 1-4 4z";
+const SMALL_RING = "M29 82.5c0-3 2-5 5-5h32c3 0 5 2 5 5z";
+const TALL_BODY = "M31 77.5C34 68 40 60 41.5 52h17c1.5 8 7.5 16 10.5 25.5z";
+const TALL_COLLAR = "M37 52a3 3 0 0 1 0-6h26a3 3 0 0 1 0 6z";
 
 const SHAPES: Record<PieceType, Shape> = {
   P: {
     body: [
-      "M15 35.5c0-5.4 2.6-8.6 5.2-10.6-2-1.1-2.9-2.6-2.4-4.2h9.4c.5 1.6-.4 3.1-2.4 4.2 2.6 2 5.2 5.2 5.2 10.6z",
+      "M33 77.5C33 66 40 59 44 55h12c4 4 11 11 11 22.5z",
+      "M37 55a3 3 0 0 1 0-6h26a3 3 0 0 1 0 6z",
+      SMALL_RING,
+      SMALL_BASE,
     ],
-    dots: [[22.5, 14.2, 5.4]],
+    balls: [[50, 35, 14.5]],
   },
   R: {
     body: [
-      "M13 35.5l1.6-3h1.2l1.2-12.5h-2.5V11.5h4v3h3v-3h4v3h3v-3h4v8.5H28.5l1.2 12.5h1.2l1.6 3z",
+      "M31 77.5L34.5 45h31l3.5 32.5z",
+      "M28 45a3 3 0 0 1-3-3v-3h50v3a3 3 0 0 1-3 3z",
+      "M25 39V20.5a1.5 1.5 0 0 1 1.5-1.5h8a1.5 1.5 0 0 1 1.5 1.5V27h8v-6.5a1.5 1.5 0 0 1 1.5-1.5h9a1.5 1.5 0 0 1 1.5 1.5V27h8v-6.5a1.5 1.5 0 0 1 1.5-1.5h8a1.5 1.5 0 0 1 1.5 1.5V39z",
+      RING,
+      BASE,
     ],
-    lines: ["M17.5 20h10", "M16.2 32.5h12.6"],
+    lines: ["M35.5 52.5h29", "M33.2 70h33.6"],
   },
   N: {
     body: [
-      "M14.5 35.5c.3-4.6 2.5-8 5.4-10.7 1.3-1.2 1.6-2.6 1.1-3.6-1.8 1.6-4.2 2.2-6.6 2.6l-1.4 1.6c-1.3.6-2.6.2-3.2-.9-.6-1-.3-2.2.6-3.2l5.6-6.6c.5-1.6 1.4-3 2.6-4L18 6.8l3.4 2.3c5.7.4 10.1 4.6 11 11.3.6 4.7-.2 10.2-1.3 15.1z",
+      "M35 77.5C36 70 40 64 42 59c-4-1-7-1.5-10-2l-7-.5c-4-.5-7-3.5-6-7.5 1-3 3-5 5-7l8-12c2-3 4-5 6-7l2-11 6 7c10 0 20 7 24 19 4 12 4 26 0 39.5z",
+      RING,
+      BASE,
     ],
-    lines: ["M24.4 11.2c3.6 1.6 5.6 5.4 5.6 11", "M11.6 22.6l1.4-.4"],
-    eye: [17.4, 15.2],
+    lines: ["M47.5 20.5C57 23 63 30 66.5 41", "M25 53.6l5-.9", "M42 59c3.5-5.5 4-12 1-17"],
+    dots: [
+      [34.5, 33, 2.7],
+      [23.2, 49.2, 1.6],
+    ],
   },
   B: {
     body: [
-      "M15.5 35.5c0-4.6 1.9-7.7 4-9.5-4.3-2.5-5-8.6-.8-13.3 1.1-1.3 2.4-2.4 3.8-3.4 1.4 1 2.7 2.1 3.8 3.4 4.2 4.7 3.5 10.8-.8 13.3 2.1 1.8 4 4.9 4 9.5z",
+      "M33 77.5C35 68 40 62 43 58h14c3 4 8 10 10 19.5z",
+      "M37 58a3 3 0 0 1 0-6h26a3 3 0 0 1 0 6z",
+      "M50 13C40 21 32 31 33 41c1 7 7 11 17 11s16-4 17-11c1-10-7-20-17-28z",
+      RING,
+      BASE,
     ],
-    lines: ["M25 14.6l-4.1 4.9", "M19.2 26h6.6"],
-    dots: [[22.5, 7.4, 2.2]],
+    balls: [[50, 10, 4.6]],
+    lines: ["M57.5 24.5L46 38.5"],
   },
   Q: {
     body: [
-      // tapered column shared with the king
-      "M14 35.5c1.5-4.4 3.4-8.2 4.5-11.3h8c1.1 3.1 3 6.9 4.5 11.3z",
-      // collar
-      "M17.2 21.6h10.6a1.3 1.3 0 0 1 0 2.6H17.2a1.3 1.3 0 0 1 0-2.6z",
-      // spiked coronet
-      "M17.6 21.6L12.6 12.8l3.2 3.8 1.5-6.2 2.8 5.3 2.4-6.4 2.4 6.4 2.8-5.3 1.5 6.2 3.2-3.8-5 8.8z",
+      TALL_BODY,
+      TALL_COLLAR,
+      "M38 46L26 22l12 11 4-16 6 14 2-18 2 18 6-14 4 16 12-11-12 24z",
+      RING,
+      BASE,
     ],
-    lines: ["M15.6 31.2h13.8"],
-    dots: [
-      [12.6, 12.4, 1.75],
-      [17.3, 9.9, 1.75],
-      [22.5, 8.6, 1.9],
-      [27.7, 9.9, 1.75],
-      [32.4, 12.4, 1.75],
+    balls: [
+      [26, 20.5, 4],
+      [42, 15, 4],
+      [50, 10.5, 4.5],
+      [58, 15, 4],
+      [74, 20.5, 4],
     ],
+    lines: ["M37 40.5c8.5-2 17.5-2 26 0"],
   },
   K: {
     body: [
-      "M14 35.5c1.5-4.4 3.4-8.2 4.5-11.3h8c1.1 3.1 3 6.9 4.5 11.3z",
-      "M17.2 21.6h10.6a1.3 1.3 0 0 1 0 2.6H17.2a1.3 1.3 0 0 1 0-2.6z",
-      // flared crown with a gently arched rim
-      "M17.6 21.6l-3.9-8.4c5.8-1.9 11.8-1.9 17.6 0l-3.9 8.4z",
-      // cross
-      "M21.3 3.6h2.4v2.6h2.6v2.3h-2.6v3.2h-2.4V8.5h-2.6V6.2h2.6z",
+      TALL_BODY,
+      TALL_COLLAR,
+      "M47.5 3h5v6.5h6.5v5h-6.5V23h-5v-8.5H41v-5h6.5z",
+      "M38 46l-5.5-19c6-9 29-9 35 0L62 46z",
+      RING,
+      BASE,
     ],
-    lines: ["M15.6 31.2h13.8", "M16.6 17.4c3.9-.9 7.9-.9 11.8 0"],
+    lines: ["M34 32c10.5-2.6 21.5-2.6 32 0"],
   },
 };
 
@@ -83,41 +107,38 @@ interface Props {
 
 export function PieceIcon({ type, fill, dead, className }: Props) {
   const shape = SHAPES[type];
-  const stroke = dead ? "#3a3c42" : "#17181d";
+  const stroke = dead ? "#3a3c42" : "#141519";
   const color = dead ? "#8d9098" : fill;
+  const shapes = (
+    <>
+      {shape.body.map((d) => (
+        <path key={d} d={d} />
+      ))}
+      {shape.balls?.map(([cx, cy, r]) => (
+        <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={r} />
+      ))}
+    </>
+  );
   return (
-    <svg viewBox="0 0 45 45" className={className} aria-hidden="true" focusable="false">
-      <g
-        fill={color}
-        stroke={stroke}
-        strokeWidth={1.6}
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      >
-        {shape.body.map((d) => (
-          <path key={d} d={d} />
-        ))}
-        {shape.dots?.map(([cx, cy, r]) => (
-          <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={r} />
-        ))}
-        <path d={PLINTH} />
+    <svg viewBox="0 0 100 100" className={className} aria-hidden="true" focusable="false">
+      <g fill={color} stroke={stroke} strokeWidth={3.2} strokeLinejoin="round" strokeLinecap="round">
+        {shapes}
       </g>
-      {/* soft top-down sheen */}
-      <g fill="url(#qc-sheen)" pointerEvents="none">
-        {shape.body.map((d) => (
-          <path key={d} d={d} />
-        ))}
-        {shape.dots?.map(([cx, cy, r]) => (
-          <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={r - 0.8} />
-        ))}
-        <path d={PLINTH} />
+      {/* turned-wood shading: light from the upper left */}
+      <g fill="url(#pc-turn)" pointerEvents="none">
+        {shapes}
       </g>
-      <g fill="none" stroke={stroke} strokeWidth={1.4} strokeLinecap="round" strokeLinejoin="round">
+      <g fill="url(#pc-top)" pointerEvents="none">
+        {shapes}
+      </g>
+      <g fill="none" stroke={stroke} strokeWidth={2.8} strokeLinecap="round" strokeLinejoin="round">
         {shape.lines?.map((d) => (
           <path key={d} d={d} />
         ))}
       </g>
-      {shape.eye && <circle cx={shape.eye[0]} cy={shape.eye[1]} r={1.25} fill={stroke} />}
+      {shape.dots?.map(([cx, cy, r]) => (
+        <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r={r} fill={stroke} />
+      ))}
     </svg>
   );
 }
@@ -127,10 +148,17 @@ export function PieceDefs() {
   return (
     <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
       <defs>
-        <linearGradient id="qc-sheen" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#fff" stopOpacity="0.38" />
-          <stop offset="0.45" stopColor="#fff" stopOpacity="0.05" />
-          <stop offset="1" stopColor="#000" stopOpacity="0.22" />
+        <linearGradient id="pc-turn" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0" stopColor="#fff" stopOpacity="0.1" />
+          <stop offset="0.28" stopColor="#fff" stopOpacity="0.34" />
+          <stop offset="0.5" stopColor="#fff" stopOpacity="0.04" />
+          <stop offset="0.78" stopColor="#000" stopOpacity="0.1" />
+          <stop offset="1" stopColor="#000" stopOpacity="0.32" />
+        </linearGradient>
+        <linearGradient id="pc-top" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#fff" stopOpacity="0.16" />
+          <stop offset="0.5" stopColor="#fff" stopOpacity="0" />
+          <stop offset="1" stopColor="#000" stopOpacity="0.12" />
         </linearGradient>
       </defs>
     </svg>

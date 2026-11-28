@@ -1,12 +1,13 @@
-import type { Player } from "../engine/board";
-import { type GameState, type Move, applyMove, newGame, resign } from "../engine/rules";
+import { type GameState, type Move, type TimeControl, applyMove, newGame, resign, timeout } from "../engine/rules";
 import { type Seat, isBot } from "./players";
 import { load, remove, save } from "./storage";
 
-export type Action = { type: "move"; move: Move } | { type: "resign" };
+/** `elapsed` is the time the mover spent on a move, in ms (timed games only). */
+export type Action = { type: "move"; move: Move; elapsed?: number } | { type: "resign" } | { type: "timeout" };
 
 export interface Session {
   seats: Seat[];
+  timeControl: TimeControl | null;
   /** Every position of the game so far; the last entry is the current one. */
   timeline: GameState[];
   /** The actions that produced the timeline (timeline.length === actions.length + 1). */
@@ -14,19 +15,36 @@ export interface Session {
 }
 
 export type SessionEvent =
-  | { type: "start"; seats: Seat[] }
-  | { type: "move"; move: Move; expect: GameState }
-  | { type: "resign"; expect: GameState }
+  | { type: "start"; seats: Seat[]; timeControl: TimeControl | null }
+  | { type: "act"; action: Action; expect: GameState }
   | { type: "undo" };
 
 export const current = (s: Session) => s.timeline[s.timeline.length - 1];
 
-export function startSession(seats: Seat[]): Session {
-  return { seats: seats.map((x) => ({ ...x })), timeline: [newGame()], actions: [] };
+export function startSession(seats: Seat[], timeControl: TimeControl | null = null): Session {
+  return { seats: seats.map((x) => ({ ...x })), timeControl, timeline: [newGame(timeControl)], actions: [] };
 }
 
-function perform(state: GameState, action: Action): GameState {
-  return action.type === "move" ? applyMove(state, action.move) : resign(state);
+export function perform(state: GameState, action: Action): GameState {
+  switch (action.type) {
+    case "move":
+      return applyMove(state, action.move, action.elapsed ?? 0);
+    case "resign":
+      return resign(state);
+    case "timeout":
+      return timeout(state);
+  }
+}
+
+export function performOn(session: Session, action: Action): Session {
+  const next = perform(current(session), action);
+  return { ...session, timeline: [...session.timeline, next], actions: [...session.actions, action] };
+}
+
+export function buildSession(seats: Seat[], timeControl: TimeControl | null, actions: Action[]): Session {
+  let s = startSession(seats, timeControl);
+  for (const a of actions) s = performOn(s, a);
+  return s;
 }
 
 /** Positions you can undo back to: the latest earlier one where a human is on move. */
@@ -40,22 +58,18 @@ export function undoTarget(s: Session): number | null {
 }
 
 export function sessionReducer(s: Session | null, ev: SessionEvent): Session | null {
-  if (ev.type === "start") return startSession(ev.seats);
+  if (ev.type === "start") return startSession(ev.seats, ev.timeControl);
   if (!s) return s;
   const cur = current(s);
   switch (ev.type) {
-    case "move":
-    case "resign": {
+    case "act": {
       // Ignore stale requests (e.g. a bot finishing after an undo).
       if (ev.expect !== cur || cur.result) return s;
-      const action: Action = ev.type === "move" ? { type: "move", move: ev.move } : { type: "resign" };
-      let next: GameState;
       try {
-        next = perform(cur, action);
+        return performOn(s, ev.action);
       } catch {
         return s;
       }
-      return { ...s, timeline: [...s.timeline, next], actions: [...s.actions, action] };
     }
     case "undo": {
       const target = undoTarget(s);
@@ -71,6 +85,7 @@ const KEY = "3todie:game:v1";
 
 interface Saved {
   seats: Seat[];
+  timeControl?: TimeControl | null;
   actions: Action[];
 }
 
@@ -79,7 +94,7 @@ export function persistSession(s: Session | null) {
     remove(KEY);
     return;
   }
-  save(KEY, { seats: s.seats, actions: s.actions } satisfies Saved);
+  save(KEY, { seats: s.seats, timeControl: s.timeControl, actions: s.actions } satisfies Saved);
 }
 
 function validSeats(x: unknown): x is Seat[] {
@@ -95,28 +110,21 @@ function validSeats(x: unknown): x is Seat[] {
   );
 }
 
+export function validTimeControl(x: unknown): TimeControl | null {
+  if (!x || typeof x !== "object") return null;
+  const { initial, increment } = x as TimeControl;
+  return Number.isFinite(initial) && initial > 0 && Number.isFinite(increment) && increment >= 0
+    ? { initial, increment }
+    : null;
+}
+
 export function restoreSession(): Session | null {
   const saved = load<Saved>(KEY);
   if (!saved || !validSeats(saved.seats) || !Array.isArray(saved.actions)) return null;
   try {
-    let s = startSession(saved.seats);
-    for (const a of saved.actions) {
-      const next = perform(current(s), a);
-      s = { ...s, timeline: [...s.timeline, next], actions: [...s.actions, a] };
-    }
-    return s;
+    return buildSession(saved.seats, validTimeControl(saved.timeControl), saved.actions);
   } catch {
     remove(KEY);
     return null;
   }
-}
-
-/** Which player the board should be oriented towards. */
-export function preferredView(s: Session, autoRotate: boolean, fallback: Player): Player {
-  const humans = s.seats.map((x, i) => (isBot(x) ? -1 : i)).filter((i) => i >= 0) as Player[];
-  const cur = current(s);
-  if (humans.length === 1) return humans[0];
-  if (humans.length === 0) return fallback;
-  if (!autoRotate) return fallback;
-  return isBot(s.seats[cur.turn]) || cur.result ? fallback : cur.turn;
 }

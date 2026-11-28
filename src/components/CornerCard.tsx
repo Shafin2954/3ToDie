@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import { type Player, SIZE } from "../engine/board";
 import type { GameState } from "../engine/rules";
 import { PLAYER_META, type Seat, isBot } from "../game/players";
+import { LOW_TIME_MS, formatClock } from "../game/clock";
 import { PieceIcon } from "./PieceIcon";
 
 const pct = (n: number) => `${(n * 100) / SIZE}%`;
@@ -19,6 +20,7 @@ const REASON: Record<string, string> = {
   stalemate: "Stalemated",
   resigned: "Resigned",
   "king captured": "King captured",
+  "timed out": "Out of time",
 };
 
 interface Props {
@@ -28,9 +30,10 @@ interface Props {
   inCheck: boolean;
   thinking: boolean;
   offline?: boolean;
+  clock?: number | null;
 }
 
-export function CornerCard({ player, seat, state, inCheck, thinking, offline }: Props) {
+export function CornerCard({ player, seat, state, inCheck, thinking, offline, clock }: Props) {
   const meta = PLAYER_META[player];
   const out = state.eliminations.find((e) => e.player === player);
   const winner = state.result?.kind === "win" && state.result.winner === player;
@@ -64,6 +67,7 @@ export function CornerCard({ player, seat, state, inCheck, thinking, offline }: 
   return (
     <div
       className={`corner${onMove ? " on-move" : ""}${out ? " is-out" : ""}${winner ? " is-winner" : ""}`}
+      data-player={player}
       style={{ ...CORNER[player], "--pc": meta.color } as CSSProperties}
     >
       <div className="corner-inner">
@@ -73,6 +77,11 @@ export function CornerCard({ player, seat, state, inCheck, thinking, offline }: 
         <div className="corner-name" title={name}>
           {name}
         </div>
+        {clock !== null && clock !== undefined && !out && (
+          <div className={`corner-clock${onMove ? " running" : ""}${clock < LOW_TIME_MS ? " low" : ""}`}>
+            {formatClock(clock)}
+          </div>
+        )}
         <div className="corner-score">
           <span className="num">{state.scores[player]}</span>
           <span className="pts">pts</span>

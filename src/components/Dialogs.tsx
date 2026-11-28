@@ -50,6 +50,7 @@ const REASON: Record<string, string> = {
   stalemate: "stalemated",
   resigned: "resigned",
   "king captured": "king captured",
+  "timed out": "out of time",
 };
 
 const ORDINAL = ["1st", "2nd", "3rd", "4th"];
@@ -187,6 +188,13 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
           <p>
             The last king standing wins. Castling works on both sides as usual; there is no en
             passant. Fifty moves each without a capture or pawn move is a draw.
+          </p>
+        </section>
+        <section>
+          <h3>Clocks</h3>
+          <p>
+            Timed games give everyone the same bank of time plus a bonus after each move (3 | 2 means
+            three minutes, two seconds a move). Run out and you&apos;re out — your army turns grey.
           </p>
         </section>
       </div>

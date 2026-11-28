@@ -2,6 +2,7 @@ import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useStat
 import { type Player, PLAYERS } from "../engine/board";
 import { type GameState, type MoveRecord, isInCheck } from "../engine/rules";
 import { PLAYER_META, type Seat, isBot, seatName } from "../game/players";
+import { LOW_TIME_MS, formatClock } from "../game/clock";
 import { FlagIcon, PauseIcon, PlayIcon, RotateIcon, UndoIcon } from "./Icons";
 
 interface Props {
@@ -15,6 +16,7 @@ interface Props {
   showAutoRotate: boolean;
   offline?: boolean[];
   extra?: ReactNode;
+  clocks?: number[] | null;
   onResign: () => void;
   onRotate: () => void;
   onToggleAutoRotate: () => void;
@@ -91,7 +93,7 @@ export function Sidebar(props: Props) {
 
       <section className="standings" aria-label="Scores">
         {PLAYERS.map((p) => (
-          <Standing key={p} p={p} state={state} seats={seats} offline={!!props.offline?.[p]} />
+          <Standing key={p} p={p} state={state} seats={seats} offline={!!props.offline?.[p]} clock={props.clocks ? props.clocks[p] : null} />
         ))}
       </section>
 
@@ -172,7 +174,19 @@ export function Sidebar(props: Props) {
   );
 }
 
-function Standing({ p, state, seats, offline }: { p: Player; state: GameState; seats: Seat[]; offline: boolean }) {
+function Standing({
+  p,
+  state,
+  seats,
+  offline,
+  clock,
+}: {
+  p: Player;
+  state: GameState;
+  seats: Seat[];
+  offline: boolean;
+  clock: number | null;
+}) {
   const meta = PLAYER_META[p];
   const out = !state.alive[p];
   const onMove = !state.result && state.turn === p;
@@ -184,6 +198,11 @@ function Standing({ p, state, seats, offline }: { p: Player; state: GameState; s
       <span className="standing-dot" />
       <span className="standing-name">{seatName(seats, p)}</span>
       {offline && !out && <span className="standing-flag" title="Disconnected">offline</span>}
+      {clock !== null && !out && (
+        <span className={`standing-clock${onMove ? " running" : ""}${clock < LOW_TIME_MS ? " low" : ""}`}>
+          {formatClock(clock)}
+        </span>
+      )}
       <span className="standing-score">{state.scores[p]}</span>
     </div>
   );

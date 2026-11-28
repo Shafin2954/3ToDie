@@ -8,6 +8,7 @@ A polished, single-page four-player chess game for the browser. Play pass-and-pl
 - **Complete rules engine** — check, checkmate, stalemate, castling on both sides, promotion (with piece choice) on the 8th rank, king capture, grey "dead" armies, scoring, fifty-move and insufficient-material draws.
 - **Bots** — easy and hard, running locally.
 - **Design** — original SVG piece set, smooth move animations, click *or* drag to move, board that rotates to face the player on move, per-player ambient glow, synthesized sound effects, responsive down to phone width.
+- **Time control** — no clock, 1|1, 3|2, 5|3, 10|5 or 15|10 (minutes | seconds added per move). Running out of time knocks you out. Online, the host's clock is authoritative.
 - **Online multiplayer** — host a room, share the link, friends take seats; open seats are filled by bots.
 - **Undo**, resign (with confirm), pause for all-bot games, and automatic save/resume across reloads.
 
@@ -41,6 +42,7 @@ GitHub Pages is free for public repos; private repos need a paid GitHub plan.
 | Elimination | If your turn arrives and you have no legal move you are out: checkmated if in check, otherwise stalemated. An exposed king can be captured. |
 | Grey pieces | Eliminated players' pieces stay as inert obstacles that can be captured for 0 points. |
 | Scoring | P 1 · N 3 · B 5 · R 5 · Q 9 · promoted piece 1 · checkmate or king capture 20. |
+| Clocks | Optional. A player whose clock hits zero is eliminated, like a resignation. |
 | Winning | Last king standing. |
 | Not included | En passant. |
 

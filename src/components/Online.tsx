@@ -11,6 +11,7 @@ import {
   normalizeCode,
   roomLink,
 } from "../net/online";
+import { ClockPicker } from "./ClockPicker";
 import { PieceIcon } from "./PieceIcon";
 
 // ─── Create / join ──────────────────────────────────────────────────────────
@@ -253,6 +254,14 @@ export function Lobby({ view, room, onLeave }: LobbyProps) {
           <span className="lobby-count">{players}</span>
           <span className="lobby-count-label">{players === 1 ? "player" : "players"}</span>
         </div>
+      </div>
+
+      <div className="lobby-clock">
+        <ClockPicker
+          value={view.timeControl}
+          readOnly={!isHost}
+          onChange={(tc) => (room as HostRoom).setTimeControl(tc)}
+        />
       </div>
 
       {spectators.length > 0 && (

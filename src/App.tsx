@@ -1,6 +1,6 @@
 import { type CSSProperties, useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { type Player, PLAYERS } from "./engine/board";
-import type { GameState } from "./engine/rules";
+import type { GameState, TimeControl } from "./engine/rules";
 import { GameView, type Prefs } from "./components/GameView";
 import { RulesDialog } from "./components/Dialogs";
 import { BookIcon, PlusIcon, SoundIcon } from "./components/Icons";
@@ -9,7 +9,15 @@ import { PieceDefs } from "./components/PieceIcon";
 import { Setup, type SetupMode } from "./components/Setup";
 import { PLAYER_META, type Seat, defaultSeats, isBot } from "./game/players";
 import { load, save } from "./game/storage";
-import { type Action, current, persistSession, restoreSession, sessionReducer, undoTarget } from "./game/store";
+import {
+  type Action,
+  current,
+  persistSession,
+  restoreSession,
+  sessionReducer,
+  undoTarget,
+  validTimeControl,
+} from "./game/store";
 import {
   type AnyRoom,
   type NetView,
@@ -116,14 +124,15 @@ export default function App() {
 
   // ── Local play ───────────────────────────────────────────────────────────
   const [localGame, setLocalGame] = useState(0);
-  const startLocal = (s: Seat[]) => {
-    dispatch({ type: "start", seats: s });
+  const startLocal = (s: Seat[], timeControl: TimeControl | null) => {
+    save("3todie:clock", timeControl);
+    dispatch({ type: "start", seats: s, timeControl });
     setLocalGame((n) => n + 1);
     setScreen("local");
   };
 
   const submitLocal = useCallback((action: Action, expect: GameState) => {
-    dispatch(action.type === "move" ? { type: "move", move: action.move, expect } : { type: "resign", expect });
+    dispatch({ type: "act", action, expect });
   }, []);
 
   const undoLocal = useCallback(() => dispatch({ type: "undo" }), []);
@@ -171,7 +180,8 @@ export default function App() {
         undo={{ can: undoTarget(session) !== null, run: undoLocal }}
         prefs={prefs}
         setPrefs={setPrefs}
-        gameOver={{ onRematch: () => startLocal(session.seats), onNewSetup: () => setScreen("home") }}
+        canPause
+        gameOver={{ onRematch: () => startLocal(session.seats, session.timeControl), onNewSetup: () => setScreen("home") }}
       />
     );
   } else if (screen === "online" && room && view) {
@@ -215,6 +225,7 @@ export default function App() {
           mode={setupMode}
           onMode={setSetupMode}
           initialSeats={session?.seats.map((s) => ({ name: s.name, kind: s.kind })) ?? defaultSeats()}
+          initialTimeControl={session ? session.timeControl : validTimeControl(load("3todie:clock"))}
           canResume={canResume}
           onStart={startLocal}
           onResume={() => setScreen("local")}

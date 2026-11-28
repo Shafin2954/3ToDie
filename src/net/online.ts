@@ -1,8 +1,8 @@
 import Peer, { type DataConnection, type PeerOptions } from "peerjs";
 import { type Player, PLAYERS } from "../engine/board";
-import { applyMove, resign } from "../engine/rules";
+import type { TimeControl } from "../engine/rules";
 import { BOT_NAMES, PLAYER_META, type Seat } from "../game/players";
-import { type Action, type Session, current, startSession } from "../game/store";
+import { type Action, type Session, buildSession, current, performOn, startSession, validTimeControl } from "../game/store";
 import { load, remove, save } from "../game/storage";
 
 /**
@@ -33,6 +33,7 @@ export interface Snapshot {
   slots: Slot[];
   members: Member[];
   seats: Seat[] | null;
+  timeControl: TimeControl | null;
   actions: Action[];
   gameId: number;
 }
@@ -65,6 +66,8 @@ export interface NetView {
   members: Member[];
   session: Session | null;
   gameId: number;
+  /** The clock setting chosen in the lobby. */
+  timeControl: TimeControl | null;
 }
 
 const ID_PREFIX = "3todie-v1-";
@@ -142,17 +145,10 @@ function describePeerError(type: string): string {
 
 const sameAction = (a: Action, b: Action) => JSON.stringify(a) === JSON.stringify(b);
 
-function perform(session: Session, action: Action): Session {
-  const state = current(session);
-  const next = action.type === "move" ? applyMove(state, action.move) : resign(state);
-  return { ...session, timeline: [...session.timeline, next], actions: [...session.actions, action] };
-}
+const perform = performOn;
 
-function buildSession(seats: Seat[], actions: Action[]): Session {
-  let s = startSession(seats);
-  for (const a of actions) s = perform(s, a);
-  return s;
-}
+/** Grace for network lag when a move arrives just after the mover's clock hit zero. */
+const LAG_GRACE_MS = 1000;
 
 /** Fires `onDead` when the underlying WebRTC link reports it has failed or closed. */
 function watchLink(conn: DataConnection, onDead: () => void) {
@@ -191,6 +187,7 @@ abstract class Room {
       members: [],
       session: null,
       gameId: 0,
+      timeControl: null,
     };
   }
 
@@ -240,6 +237,8 @@ export function forgetHostRoom() {
 
 export class HostRoom extends Room {
   private conns = new Map<string, DataConnection>();
+  /** When the current turn began, by the host's clock. */
+  private turnStart = Date.now();
   private lastSeen = new Map<DataConnection, number>();
   private heartbeat = 0;
   private name: string;
@@ -255,7 +254,7 @@ export class HostRoom extends Room {
       const snap = resume.snap;
       let session: Session | null = null;
       try {
-        session = snap.seats ? buildSession(snap.seats, snap.actions) : null;
+        session = snap.seats ? buildSession(snap.seats, validTimeControl(snap.timeControl), snap.actions) : null;
       } catch {
         session = null;
       }
@@ -264,6 +263,7 @@ export class HostRoom extends Room {
         phase: session ? snap.phase : "lobby",
         slots: snap.slots,
         gameId: snap.gameId,
+        timeControl: validTimeControl(snap.timeControl),
         session,
         members: snap.members.map((m) => ({ ...m, connected: m.id === myId })),
       };
@@ -426,17 +426,37 @@ export class HostRoom extends Room {
     const state = current(session);
     if (state.result) return false;
     const seat = session.seats[state.turn];
-    const allowed = seat.kind === "human" ? seat.owner === by : by === this.view.myId;
+    const isHost = by === this.view.myId;
+    const allowed =
+      action.type === "timeout" ? isHost : seat.kind === "human" ? seat.owner === by : isHost;
     if (!allowed) return false;
-    if (action.type !== "move" && action.type !== "resign") return false;
+
+    // The host's own stopwatch is the only one that counts.
+    let act: Action;
+    const spent = Date.now() - this.turnStart;
+    const left = state.clock?.remaining[state.turn];
+    if (action.type === "timeout") {
+      if (left === undefined || spent < left - 500) return false;
+      act = { type: "timeout" };
+    } else if (action.type === "move") {
+      if (left === undefined) act = { type: "move", move: action.move };
+      else if (spent > left + LAG_GRACE_MS) act = { type: "timeout" };
+      else act = { type: "move", move: action.move, elapsed: Math.min(spent, left) };
+    } else if (action.type === "resign") {
+      act = { type: "resign" };
+    } else {
+      return false;
+    }
+
     let next: Session;
     try {
-      next = perform(session, action);
+      next = perform(session, act);
     } catch {
       return false;
     }
+    this.turnStart = Date.now();
     this.set({ session: next });
-    this.broadcast({ t: "act", gameId: this.view.gameId, index, action });
+    this.broadcast({ t: "act", gameId: this.view.gameId, index, action: act });
     this.persist();
     return true;
   }
@@ -467,13 +487,24 @@ export class HostRoom extends Room {
       }
       return { name: BOT_NAMES[i], kind: s.kind === "hard" ? "hard" : "easy" };
     });
-    this.update({ phase: "game", session: startSession(seats), gameId: this.view.gameId + 1 });
+    this.turnStart = Date.now();
+    this.update({ phase: "game", session: startSession(seats, this.view.timeControl), gameId: this.view.gameId + 1 });
   }
 
   rematch() {
     const session = this.view.session;
     if (!session) return;
-    this.update({ phase: "game", session: startSession(session.seats), gameId: this.view.gameId + 1 });
+    this.turnStart = Date.now();
+    this.update({
+      phase: "game",
+      session: startSession(session.seats, session.timeControl),
+      gameId: this.view.gameId + 1,
+    });
+  }
+
+  setTimeControl(tc: TimeControl | null) {
+    if (this.view.phase !== "lobby") return;
+    this.update({ timeControl: tc });
   }
 
   toLobby() {
@@ -515,6 +546,7 @@ export class HostRoom extends Room {
       slots: this.view.slots,
       members: this.view.members,
       seats: this.view.session?.seats ?? null,
+      timeControl: this.view.session?.timeControl ?? this.view.timeControl,
       actions: this.view.session?.actions ?? [],
       gameId: this.view.gameId,
     };
@@ -681,8 +713,20 @@ export class ClientRoom extends Room {
         if (!session || msg.gameId !== this.view.gameId) return this.requestSync();
         const len = session.actions.length;
         if (msg.index < len) {
-          // Already applied optimistically; make sure we agree.
-          if (!sameAction(session.actions[msg.index], msg.action)) this.requestSync();
+          // Already applied optimistically. If the host recorded it differently (its clock
+          // is authoritative), rewind to that point and take the host's version.
+          if (!sameAction(session.actions[msg.index], msg.action)) {
+            try {
+              const base: Session = {
+                ...session,
+                timeline: session.timeline.slice(0, msg.index + 1),
+                actions: session.actions.slice(0, msg.index),
+              };
+              this.set({ session: perform(base, msg.action) });
+            } catch {
+              this.requestSync();
+            }
+          }
           return;
         }
         if (msg.index > len) return this.requestSync();
@@ -718,13 +762,20 @@ export class ClientRoom extends Room {
           for (const a of snap.actions.slice(local.length)) s = perform(s, a);
           session = s;
         } else {
-          session = buildSession(snap.seats, snap.actions);
+          session = buildSession(snap.seats, validTimeControl(snap.timeControl), snap.actions);
         }
       } catch {
         session = null;
       }
     }
-    this.set({ phase: snap.phase, slots: snap.slots, members: snap.members, gameId: snap.gameId, session });
+    this.set({
+      phase: snap.phase,
+      slots: snap.slots,
+      members: snap.members,
+      gameId: snap.gameId,
+      timeControl: validTimeControl(snap.timeControl),
+      session,
+    });
   }
 
   private requestSync() {

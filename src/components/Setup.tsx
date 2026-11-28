@@ -1,6 +1,8 @@
 import { type CSSProperties, type ReactNode, useState } from "react";
 import { type Player, PLAYERS, VALID } from "../engine/board";
 import { BOT_NAMES, PLAYER_META, type Seat, type SeatKind, defaultSeats } from "../game/players";
+import type { TimeControl } from "../engine/rules";
+import { ClockPicker } from "./ClockPicker";
 import { PieceIcon } from "./PieceIcon";
 
 export type SetupMode = "local" | "online";
@@ -10,8 +12,9 @@ interface Props {
   onMode: (mode: SetupMode) => void;
   online: ReactNode;
   initialSeats: Seat[];
+  initialTimeControl: TimeControl | null;
   canResume: boolean;
-  onStart: (seats: Seat[]) => void;
+  onStart: (seats: Seat[], timeControl: TimeControl | null) => void;
   onResume: () => void;
 }
 
@@ -46,8 +49,9 @@ const PRESETS: { label: string; seats: () => Seat[] }[] = [
 
 const AREA: Record<Player, string> = { 0: "red", 1: "blue", 2: "yellow", 3: "green" };
 
-export function Setup({ mode, onMode, online, initialSeats, canResume, onStart, onResume }: Props) {
+export function Setup({ mode, onMode, online, initialSeats, initialTimeControl, canResume, onStart, onResume }: Props) {
   const [seats, setSeats] = useState<Seat[]>(() => initialSeats.map((s) => ({ ...s })));
+  const [timeControl, setTimeControl] = useState<TimeControl | null>(initialTimeControl);
 
   const update = (p: Player, patch: Partial<Seat>) =>
     setSeats((prev) => prev.map((s, i) => (i === p ? { ...s, ...patch } : s)));
@@ -90,6 +94,7 @@ export function Setup({ mode, onMode, online, initialSeats, canResume, onStart, 
             ))}
           </div>
         )}
+        {mode === "local" && <ClockPicker value={timeControl} onChange={setTimeControl} />}
       </header>
 
       {mode === "online" ? (
@@ -149,7 +154,7 @@ export function Setup({ mode, onMode, online, initialSeats, canResume, onStart, 
       </div>
 
       <div className="setup-actions">
-        <button type="button" className="btn btn-primary btn-lg" onClick={() => onStart(seats)}>
+        <button type="button" className="btn btn-primary btn-lg" onClick={() => onStart(seats, timeControl)}>
           Start game
         </button>
         {canResume && (

@@ -9,6 +9,7 @@ import {
   legalMoves,
   newGame,
   resign,
+  timeout,
 } from "./rules";
 
 let nextId = 1000;
@@ -233,6 +234,46 @@ describe("resignation and game end", () => {
     const s = newGame();
     expect(() => applyMove(s, { from: sqAt(12, 7), to: sqAt(9, 7) })).toThrow();
     expect(() => applyMove(s, { from: sqAt(1, 6), to: sqAt(2, 6) })).toThrow(); // not yellow's turn
+  });
+});
+
+describe("clocks", () => {
+  const tc = { initial: 60_000, increment: 2_000 };
+
+  it("starts everyone with the same time", () => {
+    expect(newGame(tc).clock).toEqual({ remaining: [60_000, 60_000, 60_000, 60_000], increment: 2_000 });
+    expect(newGame().clock).toBeNull();
+  });
+
+  it("charges the mover and adds the increment", () => {
+    const s = applyMove(newGame(tc), { from: sqAt(12, 7), to: sqAt(10, 7) }, 5_000);
+    expect(s.clock!.remaining).toEqual([57_000, 60_000, 60_000, 60_000]);
+  });
+
+  it("never goes below zero before the increment", () => {
+    const s = applyMove(newGame(tc), { from: sqAt(12, 7), to: sqAt(10, 7) }, 999_999);
+    expect(s.clock!.remaining[0]).toBe(2_000);
+  });
+
+  it("knocks out the player on move when their flag falls", () => {
+    const s = timeout(newGame(tc));
+    expect(s.alive).toEqual([false, true, true, true]);
+    expect(s.eliminations[0]).toMatchObject({ player: 0, reason: "timed out", by: null });
+    expect(s.clock!.remaining[0]).toBe(0);
+    expect(s.turn).toBe(1);
+  });
+
+  it("ignores timeouts in untimed games", () => {
+    const s = newGame();
+    expect(timeout(s)).toBe(s);
+  });
+
+  it("ends the game when the last opponent times out", () => {
+    let s = newGame(tc);
+    s = timeout(s);
+    s = timeout(s);
+    s = timeout(s);
+    expect(s.result).toEqual({ kind: "win", winner: 3 });
   });
 });
 

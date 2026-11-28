@@ -20,6 +20,7 @@ interface Props {
   interactive: boolean;
   thinking: boolean;
   offline?: boolean[];
+  clocks?: number[] | null;
   onMove: (move: Move) => void;
 }
 
@@ -55,7 +56,7 @@ function squareFromPoint(x: number, y: number): number | null {
   return Number.isInteger(sq) ? sq : null;
 }
 
-export function Board({ state, seats, view, interactive, thinking, offline, onMove }: Props) {
+export function Board({ state, seats, view, interactive, thinking, offline, clocks, onMove }: Props) {
   const angle = useContinuousAngle(-90 * view);
 
   // Selection belongs to a specific position, so it clears itself whenever the position changes.
@@ -263,6 +264,7 @@ export function Board({ state, seats, view, interactive, thinking, offline, onMo
             inCheck={state.alive[p] && checkedKings.has(findKing(state.board, p))}
             thinking={thinking && state.turn === p && !state.result}
             offline={!!offline?.[p]}
+            clock={clocks ? clocks[p] : null}
           />
         ))}
       </div>
