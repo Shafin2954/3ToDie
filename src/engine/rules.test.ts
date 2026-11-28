@@ -141,7 +141,7 @@ describe("check and legality", () => {
 
   it("lets a later player capture an exposed king", () => {
     const s = withKings(emptyState(1));
-    // Blue moves a blocker away, exposing red's king to yellow's rook.
+    // Player 1 moves a blocker away, exposing player 0's king to player 2's rook.
     put(s.board, 8, 7, "N", 1);
     put(s.board, 3, 7, "R", 2);
     let after = applyMove(s, { from: sqAt(8, 7), to: sqAt(10, 6) });

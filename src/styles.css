@@ -9,8 +9,8 @@
   --text: #f1efe9;
   --text-2: #a9abb6;
   --text-3: #8a8d9a;
-  --sq-light: #e6e1d6;
-  --sq-dark: #b2aa9b;
+  --sq-light: #a3bb9d;
+  --sq-dark: #688262;
   --ink: #16171c;
   --danger: #ec5b5f;
   --radius: 14px;
@@ -468,11 +468,11 @@ button {
 }
 
 .sq.light .coord {
-  color: #9a917f;
+  color: #5d7757;
 }
 
 .sq.dark .coord {
-  color: #ece7dd;
+  color: #dbe6d6;
 }
 
 /* ─── Pieces ─────────────────────────────────────────────────────────────── */
@@ -634,7 +634,7 @@ button {
 }
 
 .corner-status.move {
-  color: var(--pc);
+  color: var(--pc-text, var(--pc));
 }
 
 .corner-status.check {
@@ -642,7 +642,7 @@ button {
 }
 
 .corner-status.win {
-  color: var(--pc);
+  color: var(--pc-text, var(--pc));
 }
 
 .pulse {
@@ -1172,7 +1172,7 @@ button {
 
 .segmented button.on {
   background: var(--pc);
-  color: var(--ink);
+  color: var(--pc-ink, var(--ink));
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 
@@ -1816,7 +1816,7 @@ kbd {
 .seat-take {
   background: var(--pc);
   border-color: transparent;
-  color: var(--ink);
+  color: var(--pc-ink, var(--ink));
   font-weight: 600;
 }
 
@@ -2226,7 +2226,7 @@ kbd {
 }
 
 .corner-clock.running {
-  color: var(--ink);
+  color: var(--pc-ink, var(--ink));
   background: var(--pc);
 }
 
@@ -2258,7 +2258,7 @@ kbd {
 }
 
 .standing-clock.running {
-  color: var(--ink);
+  color: var(--pc-ink, var(--ink));
   background: var(--pc);
 }
 
@@ -2306,4 +2306,11 @@ kbd {
   .squares > :nth-child(154) {
     border-radius: 0;
   }
+}
+
+.moves-head > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

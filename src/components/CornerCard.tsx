@@ -68,7 +68,7 @@ export function CornerCard({ player, seat, state, inCheck, thinking, offline, cl
     <div
       className={`corner${onMove ? " on-move" : ""}${out ? " is-out" : ""}${winner ? " is-winner" : ""}`}
       data-player={player}
-      style={{ ...CORNER[player], "--pc": meta.color } as CSSProperties}
+      style={{ ...CORNER[player], "--pc": meta.color, "--pc-ink": meta.text, "--pc-text": meta.textColor } as CSSProperties}
     >
       <div className="corner-inner">
         <div className="corner-avatar">

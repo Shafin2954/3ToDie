@@ -6,11 +6,11 @@
  *
  *            Black (2)
  *           ┌────────┐
- *   Blue (1)│        │Ivory (3)
+ *   Gold (1)│        │Gray (3)
  *           └────────┘
  *            White (0)
  *
- * Turn order is clockwise: White → Blue → Black → Ivory.
+ * Turn order is clockwise: White → Gold → Black → Gray.
  */
 
 export type Player = 0 | 1 | 2 | 3;
@@ -45,9 +45,9 @@ export const sqAt = (r: number, c: number) => r * SIZE + c;
 /** Direction a player's pawns move, as [dRow, dCol]. */
 export const FORWARD: readonly (readonly [number, number])[] = [
   [-1, 0], // White moves up
-  [0, 1], // Blue moves right
+  [0, 1], // Gold moves right
   [1, 0], // Black moves down
-  [0, -1], // Ivory moves left
+  [0, -1], // Gray moves left
 ];
 
 /** A player's right-hand side when facing forward. */

@@ -191,7 +191,7 @@ export function Lobby({ view, room, onLeave }: LobbyProps) {
               key={p}
               className={`seat lobby-seat${slot.kind === "open" ? " is-open" : ""}${isMe ? " is-me" : ""}`}
               data-player={p}
-              style={{ gridArea: AREA[p], "--pc": meta.color } as CSSProperties}
+              style={{ gridArea: AREA[p], "--pc": meta.color, "--pc-ink": meta.text } as CSSProperties}
             >
               <div className="seat-head">
                 <span className="seat-avatar">

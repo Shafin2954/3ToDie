@@ -101,7 +101,7 @@ export function Sidebar(props: Props) {
         <div className="moves-head">
           <span>#</span>
           {PLAYER_META.map((m) => (
-            <span key={m.key} style={{ color: m.color }}>
+            <span key={m.key} style={{ color: m.textColor }}>
               {m.label}
             </span>
           ))}
@@ -193,7 +193,7 @@ function Standing({
   return (
     <div
       className={`standing${out ? " is-out" : ""}${onMove ? " on-move" : ""}`}
-      style={{ "--pc": meta.color } as CSSProperties}
+      style={{ "--pc": meta.color, "--pc-ink": meta.text } as CSSProperties}
     >
       <span className="standing-dot" />
       <span className="standing-name">{seatName(seats, p)}</span>

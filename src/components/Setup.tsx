@@ -110,7 +110,7 @@ export function Setup({ mode, onMode, online, initialSeats, initialTimeControl, 
               key={p}
               className="seat"
               data-player={p}
-              style={{ gridArea: AREA[p], "--pc": meta.color } as CSSProperties}
+              style={{ gridArea: AREA[p], "--pc": meta.color, "--pc-ink": meta.text } as CSSProperties}
             >
               <div className="seat-head">
                 <span className="seat-avatar">

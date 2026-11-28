@@ -97,7 +97,7 @@ export function GameOverDialog({
       <h2 className="gameover-title">
         {winner !== null ? (
           <>
-            <span style={{ color }}>{seatName(seats, winner)}</span> wins
+            <span style={{ color: PLAYER_META[winner].textColor }}>{seatName(seats, winner)}</span> wins
           </>
         ) : (
           "It's a draw"
@@ -150,8 +150,8 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
         <section>
           <h3>The board</h3>
           <p>
-            Fourteen squares across with the corners cut away — 160 squares in all. White, Blue, Black
-            and Ivory each start on their own arm and move in clockwise order, White first.
+            Fourteen squares across with the corners cut away — 160 squares in all. White, Gold, Black
+            and Gray each start on their own arm and move in clockwise order, White first.
           </p>
         </section>
         <section>

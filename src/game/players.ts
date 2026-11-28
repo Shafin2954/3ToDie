@@ -2,7 +2,7 @@ import type { Player } from "../engine/board";
 import type { BotLevel } from "../engine/bot";
 
 export interface PlayerMeta {
-  key: "white" | "blue" | "black" | "ivory";
+  key: "white" | "gold" | "black" | "gray";
   label: string;
   /** Accent colour for this player in the interface (always readable on the dark UI). */
   color: string;
@@ -10,17 +10,21 @@ export interface PlayerMeta {
   piece: string;
   /** Use the dark piece artwork (filled body, light detail lines). */
   dark: boolean;
+  /** Text colour on top of the accent colour. */
+  text: string;
+  /** This player's colour when used as text on the dark interface (meets 4.5:1). */
+  textColor: string;
 }
 
 /**
- * Turn order alternates light and dark armies: White → Blue → Black → Ivory.
- * White faces Black and Blue faces Ivory, as in classic chess.
+ * Turn order: White → Gold → Black → Gray. White faces Black and Gold faces Gray.
+ * Muted tones chosen for separation (closest pair ΔE2000 26.3) on a sage board.
  */
 export const PLAYER_META: readonly PlayerMeta[] = [
-  { key: "white", label: "White", color: "#ecebe6", piece: "#fbfaf7", dark: false },
-  { key: "blue", label: "Blue", color: "#7da2e0", piece: "#5f8bd3", dark: false },
-  { key: "black", label: "Black", color: "#a3a9b4", piece: "#2b2c31", dark: true },
-  { key: "ivory", label: "Ivory", color: "#dcc79a", piece: "#d9c597", dark: false },
+  { key: "white", label: "White", color: "#f1efe9", piece: "#f7f1e5", dark: false, text: "#16171c", textColor: "#f1efe9" },
+  { key: "gold", label: "Gold", color: "#ceac68", piece: "#90702a", dark: false, text: "#16171c", textColor: "#ceac68" },
+  { key: "black", label: "Black", color: "#5e646b", piece: "#1f2027", dark: true, text: "#f1efe9", textColor: "#949aa3" },
+  { key: "gray", label: "Gray", color: "#999fa6", piece: "#8d9399", dark: false, text: "#16171c", textColor: "#999fa6" },
 ];
 
 export type SeatKind = "human" | BotLevel;
