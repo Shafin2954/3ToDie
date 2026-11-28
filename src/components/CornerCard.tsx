@@ -1,0 +1,94 @@
+import type { CSSProperties } from "react";
+import { type Player, SIZE } from "../engine/board";
+import type { GameState } from "../engine/rules";
+import { PLAYER_META, type Seat, isBot } from "../game/players";
+import { PieceIcon } from "./PieceIcon";
+
+const pct = (n: number) => `${(n * 100) / SIZE}%`;
+
+/** Each player's card sits in the cut-out corner on their left-hand side (unrotated board space). */
+const CORNER: Record<Player, { top: string; left: string }> = {
+  0: { top: pct(11), left: pct(0) },
+  1: { top: pct(0), left: pct(0) },
+  2: { top: pct(0), left: pct(11) },
+  3: { top: pct(11), left: pct(11) },
+};
+
+const REASON: Record<string, string> = {
+  checkmate: "Checkmated",
+  stalemate: "Stalemated",
+  resigned: "Resigned",
+  "king captured": "King captured",
+};
+
+interface Props {
+  player: Player;
+  seat: Seat;
+  state: GameState;
+  inCheck: boolean;
+  thinking: boolean;
+  offline?: boolean;
+}
+
+export function CornerCard({ player, seat, state, inCheck, thinking, offline }: Props) {
+  const meta = PLAYER_META[player];
+  const out = state.eliminations.find((e) => e.player === player);
+  const winner = state.result?.kind === "win" && state.result.winner === player;
+  const onMove = !state.result && state.turn === player;
+
+  let status: string;
+  let tone = "";
+  if (winner) {
+    status = "Winner";
+    tone = "win";
+  } else if (out) {
+    status = REASON[out.reason];
+    tone = "out";
+  } else if (state.result) {
+    status = "Draw";
+  } else if (offline) {
+    status = "Disconnected";
+    tone = "out";
+  } else if (inCheck) {
+    status = onMove ? "In check — move!" : "In check";
+    tone = "check";
+  } else if (onMove) {
+    status = thinking ? "Thinking" : "To move";
+    tone = "move";
+  } else {
+    status = isBot(seat) ? `Bot · ${seat.kind}` : "Player";
+  }
+
+  const name = seat.name.trim() || meta.label;
+
+  return (
+    <div
+      className={`corner${onMove ? " on-move" : ""}${out ? " is-out" : ""}${winner ? " is-winner" : ""}`}
+      style={{ ...CORNER[player], "--pc": meta.color } as CSSProperties}
+    >
+      <div className="corner-inner">
+        <div className="corner-avatar">
+          <PieceIcon type="K" fill={meta.color} dead={!!out} />
+        </div>
+        <div className="corner-name" title={name}>
+          {name}
+        </div>
+        <div className="corner-score">
+          <span className="num">{state.scores[player]}</span>
+          <span className="pts">pts</span>
+        </div>
+        <div className={`corner-status ${tone}`}>
+          {tone === "move" && <span className="pulse" />}
+          {status}
+          {thinking && (
+            <span className="dots" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

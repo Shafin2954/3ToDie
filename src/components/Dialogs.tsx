@@ -1,0 +1,217 @@
+import { type CSSProperties, type ReactNode, useEffect, useRef } from "react";
+import { type Player, PLAYERS } from "../engine/board";
+import type { GameState } from "../engine/rules";
+import { PLAYER_META, type Seat, seatName } from "../game/players";
+import { CloseIcon } from "./Icons";
+import { PieceIcon } from "./PieceIcon";
+
+function Modal({
+  onClose,
+  label,
+  children,
+  className = "",
+}: {
+  onClose: () => void;
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  });
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    ref.current?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      prev?.focus?.();
+    };
+  }, []);
+  return (
+    <div className="scrim" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={`modal ${className}`} role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} ref={ref}>
+        <button type="button" className="icon-btn modal-close" onClick={onClose} aria-label="Close">
+          <CloseIcon />
+        </button>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+const REASON: Record<string, string> = {
+  checkmate: "checkmated",
+  stalemate: "stalemated",
+  resigned: "resigned",
+  "king captured": "king captured",
+};
+
+const ORDINAL = ["1st", "2nd", "3rd", "4th"];
+
+export function GameOverDialog({
+  state,
+  seats,
+  onClose,
+  onRematch,
+  onNewSetup,
+  newSetupLabel = "New setup",
+  note,
+}: {
+  state: GameState;
+  seats: Seat[];
+  onClose: () => void;
+  onRematch?: () => void;
+  onNewSetup: () => void;
+  newSetupLabel?: string;
+  note?: string;
+}) {
+  const result = state.result!;
+  // Survivors first (by score), then players in reverse order of elimination.
+  const survivors = PLAYERS.filter((p) => state.alive[p]).sort((a, b) => state.scores[b] - state.scores[a]);
+  const fallen = [...state.eliminations].reverse().map((e) => e.player);
+  const order: Player[] = [...survivors, ...fallen];
+  const winner = result.kind === "win" ? result.winner : null;
+  const color = winner !== null ? PLAYER_META[winner].color : "var(--text-2)";
+
+  return (
+    <Modal onClose={onClose} label="Game over" className="gameover">
+      <div className="gameover-crown" style={{ "--pc": color } as CSSProperties}>
+        {winner !== null ? (
+          <PieceIcon type="K" fill={color} />
+        ) : (
+          <div className="draw-kings">
+            {survivors.map((p) => (
+              <PieceIcon key={p} type="K" fill={PLAYER_META[p].color} />
+            ))}
+          </div>
+        )}
+      </div>
+      <p className="eyebrow">Game over</p>
+      <h2 className="gameover-title">
+        {winner !== null ? (
+          <>
+            <span style={{ color }}>{seatName(seats, winner)}</span> wins
+          </>
+        ) : (
+          "It's a draw"
+        )}
+      </h2>
+      <p className="gameover-sub">
+        {result.kind === "win"
+          ? `Last king standing after ${state.history.length} moves.`
+          : `Drawn by ${result.reason}.`}
+      </p>
+      <ol className="placings">
+        {order.map((p, i) => {
+          const elim = state.eliminations.find((e) => e.player === p);
+          const place = result.kind === "draw" && state.alive[p] ? "=" : ORDINAL[i];
+          return (
+            <li key={p} style={{ "--pc": PLAYER_META[p].color } as CSSProperties}>
+              <span className="placing-rank">{place}</span>
+              <span className="standing-dot" />
+              <span className="placing-name">{seatName(seats, p)}</span>
+              <span className="placing-note">{elim ? REASON[elim.reason] : winner === p ? "winner" : "survived"}</span>
+              <span className="placing-score">{state.scores[p]}</span>
+            </li>
+          );
+        })}
+      </ol>
+      {note && <p className="gameover-note">{note}</p>}
+      <div className="modal-actions">
+        {onRematch && (
+          <button type="button" className="btn btn-primary" onClick={onRematch}>
+            Rematch
+          </button>
+        )}
+        <button type="button" className={`btn${onRematch ? "" : " btn-primary"}`} onClick={onNewSetup}>
+          {newSetupLabel}
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onClose}>
+          View board
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+export function RulesDialog({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal onClose={onClose} label="How to play" className="rules">
+      <p className="eyebrow">How to play</p>
+      <h2 className="rules-title">The rules, briefly</h2>
+      <div className="rules-grid">
+        <section>
+          <h3>The board</h3>
+          <p>
+            Fourteen squares across with the corners cut away — 160 squares in all. Red, Blue, Yellow
+            and Green each start on their own arm and move in clockwise order, Red first.
+          </p>
+        </section>
+        <section>
+          <h3>Pieces</h3>
+          <p>
+            Every piece moves as in classic chess. Pawns march away from their owner and promote on
+            reaching the <strong>8th rank</strong> — the centre line of the board.
+          </p>
+        </section>
+        <section>
+          <h3>Check &amp; mate</h3>
+          <p>
+            You may never leave your king attacked by anyone. If your turn arrives and you have no
+            legal move, you are out — <strong>checkmated</strong> if in check, otherwise{" "}
+            <strong>stalemated</strong>. An exposed king can be captured outright.
+          </p>
+        </section>
+        <section>
+          <h3>Grey pieces</h3>
+          <p>
+            When a player is knocked out or resigns, their army turns grey. Grey pieces never move or
+            attack, but they block lines and can be captured for no points.
+          </p>
+        </section>
+        <section>
+          <h3>Scoring</h3>
+          <p>
+            Pawn 1 · Knight 3 · Bishop 5 · Rook 5 · Queen 9 · promoted pieces 1. Checkmating or
+            capturing a king earns 20.
+          </p>
+        </section>
+        <section>
+          <h3>Winning</h3>
+          <p>
+            The last king standing wins. Castling works on both sides as usual; there is no en
+            passant. Fifty moves each without a capture or pawn move is a draw.
+          </p>
+        </section>
+      </div>
+      <p className="rules-tip">
+        Tip: click a piece to see its moves, or drag it. Press <kbd>Esc</kbd> to deselect.
+      </p>
+    </Modal>
+  );
+}
+
+export interface Toast {
+  id: number;
+  text: string;
+  color: string;
+}
+
+export function Toasts({ toasts }: { toasts: Toast[] }) {
+  return (
+    <div className="toasts" role="status" aria-live="polite">
+      {toasts.map((t) => (
+        <div key={t.id} className="toast" style={{ "--pc": t.color } as CSSProperties}>
+          <span className="standing-dot" />
+          {t.text}
+        </div>
+      ))}
+    </div>
+  );
+}

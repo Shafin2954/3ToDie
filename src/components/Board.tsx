@@ -1,0 +1,312 @@
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from "react";
+import { type Player, PLAYERS, SIZE, SQUARES, VALID, colOf, rowOf } from "../engine/board";
+import {
+  type GameState,
+  type Move,
+  type PromotionType,
+  findKing,
+  isInCheck,
+  legalMovesFrom,
+} from "../engine/rules";
+import { PLAYER_META, type Seat } from "../game/players";
+import { CornerCard } from "./CornerCard";
+import { PieceIcon } from "./PieceIcon";
+
+interface Props {
+  state: GameState;
+  seats: Seat[];
+  view: Player;
+  /** True when the player on move is a human at this device. */
+  interactive: boolean;
+  thinking: boolean;
+  offline?: boolean[];
+  onMove: (move: Move) => void;
+}
+
+interface Drag {
+  pointerId: number;
+  from: number;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  moved: boolean;
+  /** The square was already selected before this press (a second click deselects it). */
+  wasSelected: boolean;
+  size: number;
+}
+
+const FILES = "abcdefghijklmn";
+
+/** Keeps the rotation angle continuous so the board always turns the short way. */
+function useContinuousAngle(target: number) {
+  const prev = useRef(target);
+  let a = target;
+  while (a - prev.current > 180) a -= 360;
+  while (a - prev.current < -180) a += 360;
+  prev.current = a;
+  return a;
+}
+
+function squareFromPoint(x: number, y: number): number | null {
+  const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-sq]");
+  if (!el) return null;
+  const sq = Number(el.dataset.sq);
+  return Number.isInteger(sq) ? sq : null;
+}
+
+export function Board({ state, seats, view, interactive, thinking, offline, onMove }: Props) {
+  const angle = useContinuousAngle(-90 * view);
+
+  // Selection belongs to a specific position, so it clears itself whenever the position changes.
+  const [sel, setSel] = useState<{ state: GameState; sq: number } | null>(null);
+  const selected = sel && sel.state === state && interactive ? sel.sq : null;
+  const [drag, setDrag] = useState<Drag | null>(null);
+  const activeDrag = drag && selected === drag.from ? drag : null;
+  const [promo, setPromo] = useState<{ state: GameState; from: number; to: number } | null>(null);
+  const activePromo = promo && promo.state === state && interactive ? promo : null;
+  const [instant, setInstant] = useState<{ id: number; ply: number } | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setPromo(null);
+      setSel(null);
+      setDrag(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const targets = useMemo(() => {
+    const map = new Map<number, Move[]>();
+    if (selected === null) return map;
+    for (const m of legalMovesFrom(state, selected)) {
+      const list = map.get(m.to);
+      if (list) list.push(m);
+      else map.set(m.to, [m]);
+    }
+    return map;
+  }, [state, selected]);
+
+  const checkedKings = useMemo(() => {
+    const set = new Set<number>();
+    for (const p of PLAYERS) {
+      if (state.alive[p] && isInCheck(state, p)) set.add(findKing(state.board, p));
+    }
+    return set;
+  }, [state]);
+
+  const lastMover = state.history.at(-1)?.player ?? null;
+
+  const ownPiece = (sq: number) => {
+    const pc = state.board[sq];
+    return !!pc && pc.owner === state.turn && state.alive[pc.owner];
+  };
+
+  function tryMove(from: number, to: number, viaDrag: boolean): boolean {
+    const options = targets.get(to);
+    if (!options || selected !== from) return false;
+    if (options.length > 1 && options[0].promotion) {
+      setPromo({ state, from, to });
+      return true;
+    }
+    const pc = state.board[from];
+    if (viaDrag && pc) setInstant({ id: pc.id, ply: state.history.length + 1 });
+    setSel(null);
+    onMove(options[0]);
+    return true;
+  }
+
+  function onPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (!interactive || activePromo) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const sq = squareFromPoint(e.clientX, e.clientY);
+    if (sq === null) {
+      setSel(null);
+      return;
+    }
+    if (selected !== null && targets.has(sq)) {
+      tryMove(selected, sq, false);
+      return;
+    }
+    if (ownPiece(sq)) {
+      e.preventDefault();
+      const el = (e.target as HTMLElement).closest<HTMLElement>("[data-sq]");
+      const size = el ? el.getBoundingClientRect().width : 48;
+      setSel({ state, sq });
+      setDrag({
+        pointerId: e.pointerId,
+        from: sq,
+        startX: e.clientX,
+        startY: e.clientY,
+        x: e.clientX,
+        y: e.clientY,
+        moved: false,
+        wasSelected: selected === sq,
+        size,
+      });
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        /* capture is best-effort */
+      }
+      return;
+    }
+    setSel(null);
+  }
+
+  function onPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const moved = drag.moved || Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) > 5;
+    setDrag({ ...drag, x: e.clientX, y: e.clientY, moved });
+  }
+
+  function endDrag(e: React.PointerEvent<HTMLDivElement>, cancelled: boolean) {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    const d = drag;
+    setDrag(null);
+    if (cancelled) return;
+    if (d.moved) {
+      const sq = squareFromPoint(e.clientX, e.clientY);
+      if (sq !== null && sq !== d.from) tryMove(d.from, sq, true);
+    } else if (d.wasSelected) {
+      setSel(null);
+    }
+  }
+
+  function choosePromotion(type: PromotionType) {
+    if (!activePromo) return;
+    const move = targets.get(activePromo.to)?.find((m) => m.promotion === type);
+    setPromo(null);
+    setSel(null);
+    if (move) onMove(move);
+  }
+
+  const boardStyle = { "--angle": `${angle}deg` } as CSSProperties;
+  const turnColor = PLAYER_META[state.turn].color;
+
+  return (
+    <div className="board-wrap" style={{ "--turn": turnColor } as CSSProperties}>
+      <div
+        className={`board${interactive ? " is-interactive" : ""}${activeDrag?.moved ? " is-dragging" : ""}`}
+        style={boardStyle}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={(e) => endDrag(e, false)}
+        onPointerCancel={(e) => endDrag(e, true)}
+        onContextMenu={(e) => e.preventDefault()}
+        role="grid"
+        aria-label="Four-player chess board"
+      >
+        <div className="squares">
+          {Array.from({ length: SQUARES }, (_, sq) => {
+            if (!VALID[sq]) return <div key={sq} className="void" />;
+            const r = rowOf(sq);
+            const c = colOf(sq);
+            const light = (r + c) % 2 === 0;
+            const isLast = state.lastMove && (state.lastMove.from === sq || state.lastMove.to === sq);
+            const target = targets.has(sq);
+            const occupied = !!state.board[sq];
+            const showRank = c === (r >= 3 && r <= 10 ? 0 : 3);
+            const showFile = r === (c >= 3 && c <= 10 ? 13 : 10);
+            return (
+              <div
+                key={sq}
+                data-sq={sq}
+                className={[
+                  "sq",
+                  light ? "light" : "dark",
+                  ownPiece(sq) && interactive ? "own" : "",
+                  target ? "target" : "",
+                ].join(" ")}
+              >
+                {isLast && lastMover !== null && (
+                  <span className="sq-last" style={{ background: PLAYER_META[lastMover].color }} />
+                )}
+                {selected === sq && <span className="sq-selected" />}
+                {checkedKings.has(sq) && <span className="sq-check" />}
+                {target && <span className={occupied ? "sq-capture" : "sq-dot"} />}
+                {showRank && <span className="coord rank">{SIZE - r}</span>}
+                {showFile && <span className="coord file">{FILES[c]}</span>}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="pieces" aria-hidden="true">
+          {state.board.map((pc, sq) => {
+            if (!pc) return null;
+            const dead = !state.alive[pc.owner];
+            const dragging = activeDrag?.moved && activeDrag.from === sq;
+            const noAnim = instant && instant.id === pc.id && instant.ply === state.history.length;
+            return (
+              <div
+                key={pc.id}
+                className={`piece${dead ? " dead" : ""}${dragging ? " lifted" : ""}${noAnim ? " no-anim" : ""}`}
+                style={{ transform: `translate(${colOf(sq) * 100}%, ${rowOf(sq) * 100}%)` }}
+              >
+                <div className="piece-inner">
+                  <PieceIcon type={pc.type} fill={PLAYER_META[pc.owner].color} dead={dead} />
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {PLAYERS.map((p) => (
+          <CornerCard
+            key={p}
+            player={p}
+            seat={seats[p]}
+            state={state}
+            inCheck={state.alive[p] && checkedKings.has(findKing(state.board, p))}
+            thinking={thinking && state.turn === p && !state.result}
+            offline={!!offline?.[p]}
+          />
+        ))}
+      </div>
+
+      {activeDrag?.moved && state.board[activeDrag.from] && (
+        <div
+          className="drag-ghost"
+          style={{
+            width: activeDrag.size * 1.12,
+            height: activeDrag.size * 1.12,
+            transform: `translate(${activeDrag.x}px, ${activeDrag.y}px) translate(-50%, -50%)`,
+          }}
+        >
+          <PieceIcon
+            type={state.board[activeDrag.from]!.type}
+            fill={PLAYER_META[state.board[activeDrag.from]!.owner].color}
+          />
+        </div>
+      )}
+
+      {activePromo && (
+        <div className="promo-scrim" onPointerDown={() => setPromo(null)}>
+          <div
+            className="promo"
+            role="dialog"
+            aria-label="Choose a promotion piece"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <p className="promo-title">Promote to</p>
+            <div className="promo-options">
+              {(["Q", "R", "B", "N"] as PromotionType[]).map((t) => (
+                <button key={t} type="button" className="promo-btn" onClick={() => choosePromotion(t)}>
+                  <PieceIcon type={t} fill={turnColor} />
+                  <span>{{ Q: "Queen", R: "Rook", B: "Bishop", N: "Knight" }[t]}</span>
+                </button>
+              ))}
+            </div>
+            <button type="button" className="promo-cancel" onClick={() => setPromo(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+

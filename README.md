@@ -1,0 +1,56 @@
+# 3ToDie — four-player chess
+
+A polished, single-page four-player chess game for the browser. Play pass-and-play with friends on one screen, take on bots, or mix both.
+
+## Features
+
+- **160-square cross board** — Red, Blue, Yellow and Green, clockwise turn order.
+- **Complete rules engine** — check, checkmate, stalemate, castling on both sides, promotion (with piece choice) on the 8th rank, king capture, grey "dead" armies, scoring, fifty-move and insufficient-material draws.
+- **Bots** — easy and hard, running locally.
+- **Design** — original SVG piece set, smooth move animations, click *or* drag to move, board that rotates to face the player on move, per-player ambient glow, synthesized sound effects, responsive down to phone width.
+- **Online multiplayer** — host a room, share the link, friends take seats; open seats are filled by bots.
+- **Undo**, resign (with confirm), pause for all-bot games, and automatic save/resume across reloads.
+
+## Online play (no server needed)
+
+Online games run entirely in the players' browsers, so the site stays a plain static site:
+
+- Browsers connect **directly to each other** over WebRTC using [PeerJS](https://peerjs.com). The free public PeerJS broker only introduces the browsers; moves never pass through it.
+- The **host's browser is the referee**: it checks every move with the same rules engine, runs the bots, and relays positions to everyone.
+- Invite links look like `https://…/#/room/ABC123`. Guests who reload rejoin automatically and keep their seat; a host who reloads reopens the same room.
+- If a player drops mid-game the host sees **Hand to bot**. If the host closes the tab, the game pauses until they come back (their game is saved in the browser).
+- A small share of networks (strict corporate firewalls, some VPNs) block direct connections. PeerJS falls back to its public relay, which covers most of these cases.
+
+To use your own PeerJS server instead of the public one, build with
+`VITE_PEER_HOST=…`, `VITE_PEER_PORT=…`, `VITE_PEER_PATH=…`, `VITE_PEER_SECURE=true|false`.
+
+## Hosting on GitHub Pages
+
+The build is fully static (relative asset paths, hash-based room links), so any static host works.
+
+1. Push the repo to GitHub. A workflow (`.github/workflows/`) tests, builds and deploys on every push to `main`.
+2. In the repo go to **Settings → Pages → Build and deployment → Source** and choose **GitHub Actions**.
+3. The site appears at `https://<user>.github.io/<repo>/`.
+
+GitHub Pages is free for public repos; private repos need a paid GitHub plan.
+
+## Rules summary
+
+| | |
+|---|---|
+| Elimination | If your turn arrives and you have no legal move you are out: checkmated if in check, otherwise stalemated. An exposed king can be captured. |
+| Grey pieces | Eliminated players' pieces stay as inert obstacles that can be captured for 0 points. |
+| Scoring | P 1 · N 3 · B 5 · R 5 · Q 9 · promoted piece 1 · checkmate or king capture 20. |
+| Winning | Last king standing. |
+| Not included | En passant. |
+
+## Development
+
+```bash
+npm install
+npm run dev        # local dev server
+npm test           # engine tests (rules + simulated full games)
+npm run build      # type-check + production build into dist/
+```
+
+Built with React 19, TypeScript and Vite. The rules engine (`src/engine`) is framework-free and fully unit-tested.
