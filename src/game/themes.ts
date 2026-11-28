@@ -20,6 +20,20 @@ export interface Theme {
 
 export const THEMES: readonly Theme[] = [
   {
+    id: "rgby",
+    name: "RGBY",
+    light: "#e9e7e9",
+    dark: "#c2bfc2",
+    coordOnLight: "#868186",
+    coordOnDark: "#6b666b",
+    players: [
+      { key: "p0", label: "Red", piece: "#e53935", color: "#d85b51", text: "#16171c", textColor: "#d85b51", dark: false },
+      { key: "p1", label: "Blue", piece: "#1e6fe0", color: "#4181e1", text: "#16171c", textColor: "#4181e1", dark: false },
+      { key: "p2", label: "Yellow", piece: "#f5c400", color: "#f5c400", text: "#16171c", textColor: "#f5c400", dark: false },
+      { key: "p3", label: "Green", piece: "#2e9e47", color: "#2e9e47", text: "#16171c", textColor: "#2e9e47", dark: false },
+    ],
+  },
+  {
     id: "classic",
     name: "Classic",
     light: "#a3bb9d",
@@ -121,6 +135,7 @@ export const THEMES: readonly Theme[] = [
 
 for (const t of THEMES) registerDefaultLabels(t.players.map((p) => p.label));
 
-export const DEFAULT_THEME = "classic";
+export const DEFAULT_THEME = "rgby";
 
-export const themeById = (id: string | undefined): Theme => THEMES.find((t) => t.id === id) ?? THEMES[0];
+export const themeById = (id: string | undefined): Theme =>
+  THEMES.find((t) => t.id === id) ?? THEMES.find((t) => t.id === DEFAULT_THEME)!;

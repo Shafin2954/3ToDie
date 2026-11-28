@@ -2469,10 +2469,6 @@ kbd {
   color: var(--pc-ink, var(--ink));
 }
 
-.self-clock.running .self-clock-label {
-  opacity: 0.75;
-}
-
 .self-clock.low .self-clock-time {
   color: #ff8080;
 }
