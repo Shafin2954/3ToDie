@@ -1,4 +1,4 @@
-import { type CSSProperties, type FormEvent, useEffect, useState } from "react";
+import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from "react";
 import { type Player, PLAYERS } from "../engine/board";
 import { BOT_NAMES, PLAYER_META } from "../game/players";
 import {
@@ -29,64 +29,110 @@ interface HomeProps {
 export function OnlineHome({ name, onName, joinCode, resumeCode, onCreate, onJoin, onResume }: HomeProps) {
   const [code, setCode] = useState(joinCode);
   useEffect(() => setCode(joinCode), [joinCode]);
+  const [nameError, setNameError] = useState(false);
+  const [codeError, setCodeError] = useState(false);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
   const valid = isValidCode(code);
   const named = name.trim().length > 0;
 
+  /** Actions stay clickable; without a name they explain what's missing instead of doing nothing. */
+  const requireName = (action: () => void) => () => {
+    if (!named) {
+      setNameError(true);
+      nameRef.current?.focus();
+      return;
+    }
+    action();
+  };
+
   const join = (e: FormEvent) => {
     e.preventDefault();
-    if (valid && named) onJoin(code);
+    if (!named) {
+      setNameError(true);
+      nameRef.current?.focus();
+      return;
+    }
+    if (!valid) {
+      setCodeError(true);
+      codeRef.current?.focus();
+      return;
+    }
+    onJoin(code);
   };
 
   return (
     <div className="online-home">
-      <label className="field">
+      <label className={`field${nameError && !named ? " has-error" : ""}`}>
         <span className="field-label">Your name</span>
         <input
+          ref={nameRef}
           type="text"
           value={name}
           maxLength={16}
           placeholder="e.g. Sam"
-          onChange={(e) => onName(e.target.value)}
+          onChange={(e) => {
+            onName(e.target.value);
+            if (e.target.value.trim()) setNameError(false);
+          }}
           spellCheck={false}
           autoComplete="nickname"
+          aria-invalid={nameError && !named}
+          aria-describedby={nameError && !named ? "name-error" : undefined}
         />
+        {nameError && !named && (
+          <span className="field-error" id="name-error" role="alert">
+            Please enter your name first — the other players will see it.
+          </span>
+        )}
       </label>
 
       <div className="online-cards">
         <section className="online-card">
           <h2>Host a room</h2>
           <p>Get a link to share. You pick who sits where; empty seats become bots.</p>
-          <button type="button" className="btn btn-primary" disabled={!named} onClick={onCreate}>
+          <button type="button" className="btn btn-primary" onClick={requireName(onCreate)}>
             Create room
           </button>
           {resumeCode && (
-            <button type="button" className="btn btn-ghost btn-sm" disabled={!named} onClick={onResume}>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={requireName(onResume)}>
               Reopen room {resumeCode}
             </button>
           )}
         </section>
 
-        <form className="online-card" onSubmit={join}>
+        <form className="online-card" onSubmit={join} noValidate>
           <h2>Join a room</h2>
           <p>Enter the {CODE_LENGTH}-letter code from your host, or just open their link.</p>
           <input
-            className="code-input"
+            ref={codeRef}
+            className={`code-input${codeError && !valid ? " has-error" : ""}`}
             type="text"
             value={code}
-            onChange={(e) => setCode(normalizeCode(e.target.value))}
+            onChange={(e) => {
+              const next = normalizeCode(e.target.value);
+              setCode(next);
+              if (isValidCode(next)) setCodeError(false);
+            }}
             placeholder="ABC123"
             aria-label="Room code"
+            aria-invalid={codeError && !valid}
+            aria-describedby={codeError && !valid ? "code-error" : undefined}
             spellCheck={false}
             autoComplete="off"
             autoCapitalize="characters"
             inputMode="text"
           />
-          <button type="submit" className="btn" disabled={!valid || !named}>
+          {codeError && !valid && (
+            <span className="field-error" id="code-error" role="alert">
+              Enter the {CODE_LENGTH}-character room code.
+            </span>
+          )}
+          <button type="submit" className="btn">
             Join room
           </button>
         </form>
       </div>
-      {!named && <p className="online-hint">Enter a name to host or join.</p>}
       <p className="online-fine">
         Games connect your browsers directly — no account, nothing to install. Moves never pass through a
         server.

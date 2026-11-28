@@ -84,6 +84,7 @@ export function Sidebar(props: Props) {
   const check = !state.result && isInCheck(state, state.turn);
 
   const { review } = props;
+  const [tab, setTab] = useState<"moves" | "players">("moves");
   const shownRecord = review.shownPly - 1;
 
   // Keep the newest move (or the one being reviewed) in view.
@@ -93,7 +94,7 @@ export function Sidebar(props: Props) {
     const active = el.querySelector<HTMLElement>(".moves-cell.is-shown");
     if (review.reviewing && active) active.scrollIntoView({ block: "nearest" });
     else el.scrollTop = el.scrollHeight;
-  }, [rows.length, state.history.length, review.reviewing, review.shownPly]);
+  }, [rows.length, state.history.length, review.reviewing, review.shownPly, tab]);
 
   useEffect(() => {
     if (!confirmFor) return;
@@ -113,17 +114,6 @@ export function Sidebar(props: Props) {
         </div>
       </section>
 
-      {review.reviewing && (
-        <div className="review-bar" role="status">
-          <span>
-            Viewing move {review.shownPly} of {review.totalPly}
-          </span>
-          <button type="button" className="link-btn" onClick={review.onLive}>
-            Back to game
-          </button>
-        </div>
-      )}
-
       {sc && (
         <section
           className={`self-clock${sc.running ? " running" : ""}${sc.ms < LOW_TIME_MS ? " low" : ""}`}
@@ -135,37 +125,130 @@ export function Sidebar(props: Props) {
         </section>
       )}
 
-      <section className="standings" aria-label="Scores">
-        {PLAYERS.map((p) => (
-          <Standing key={p} p={p} state={state} seats={seats} offline={!!props.offline?.[p]} clock={props.clocks ? props.clocks[p] : null} />
-        ))}
+      <section className={`review-nav${review.reviewing ? " is-reviewing" : ""}`} aria-label="Step through moves">
+        <button
+          type="button"
+          className="btn btn-icon"
+          onClick={review.onBack}
+          disabled={!review.canBack}
+          aria-label="Previous move"
+          title="Previous move (←)"
+        >
+          <ChevronIcon dir="left" />
+        </button>
+        <div className="review-label" role="status">
+          {review.reviewing ? (
+            <>
+              <span>
+                Move {review.shownPly} of {review.totalPly}
+              </span>
+              <button type="button" className="link-btn" onClick={review.onLive}>
+                Back to game
+              </button>
+            </>
+          ) : (
+            <span className="review-live">
+              <span className="live-dot" aria-hidden="true" />
+              Live{review.totalPly > 0 ? ` · move ${review.totalPly}` : ""}
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          className="btn btn-icon"
+          onClick={review.onForward}
+          disabled={!review.canForward}
+          aria-label="Next move"
+          title="Next move (→)"
+        >
+          <ChevronIcon dir="right" />
+        </button>
+      </section>
+
+      <section className="panel">
+        <div className="tabs" role="tablist" aria-label="Game details">
+          <button
+            type="button"
+            role="tab"
+            id="tab-moves"
+            aria-controls="panel-moves"
+            aria-selected={tab === "moves"}
+            className={tab === "moves" ? "on" : ""}
+            onClick={() => setTab("moves")}
+          >
+            Moves
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-players"
+            aria-controls="panel-players"
+            aria-selected={tab === "players"}
+            className={tab === "players" ? "on" : ""}
+            onClick={() => setTab("players")}
+          >
+            Players
+          </button>
+        </div>
+
+        {tab === "moves" ? (
+          <div className="moves" id="panel-moves" role="tabpanel" aria-labelledby="tab-moves">
+            <div className="moves-head">
+              <span>#</span>
+              {PLAYER_META.map((m) => (
+                <span key={m.key} style={{ color: m.textColor }}>
+                  {m.label}
+                </span>
+              ))}
+            </div>
+            <div className="moves-list" ref={listRef}>
+              {rows.length === 0 ? (
+                <p className="moves-empty">Moves will appear here. White opens.</p>
+              ) : (
+                rows.map((row) => (
+                  <div key={row.n} className="moves-row">
+                    <span className="moves-n">{row.n}</span>
+                    {row.cells.map((cell, p) =>
+                      cell ? (
+                        <button
+                          key={p}
+                          type="button"
+                          className={`moves-cell${cell.i === shownRecord ? " is-shown" : ""}`}
+                          onClick={() => review.onJump(cell.i)}
+                          aria-current={cell.i === shownRecord ? "step" : undefined}
+                        >
+                          {cell.rec.san}
+                        </button>
+                      ) : (
+                        <span key={p} className="moves-cell" />
+                      ),
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="players-panel" id="panel-players" role="tabpanel" aria-labelledby="tab-players">
+            <div className="standings" aria-label="Scores">
+              {PLAYERS.map((p) => (
+                <Standing
+                  key={p}
+                  p={p}
+                  state={state}
+                  seats={seats}
+                  offline={!!props.offline?.[p]}
+                  clock={props.clocks ? props.clocks[p] : null}
+                />
+              ))}
+            </div>
+          </div>
+        )}
       </section>
 
       {props.extra}
 
       <section className="controls">
-        <div className="review-nav" role="group" aria-label="Step through moves">
-          <button
-            type="button"
-            className="btn btn-icon"
-            onClick={review.onBack}
-            disabled={!review.canBack}
-            aria-label="Previous move"
-            title="Previous move (←)"
-          >
-            <ChevronIcon dir="left" />
-          </button>
-          <button
-            type="button"
-            className="btn btn-icon"
-            onClick={review.onForward}
-            disabled={!review.canForward}
-            aria-label="Next move"
-            title="Next move (→)"
-          >
-            <ChevronIcon dir="right" />
-          </button>
-        </div>
         {props.allBots ? (
           <button type="button" className="btn" onClick={props.onTogglePause} disabled={!!state.result}>
             {props.paused ? <PlayIcon /> : <PauseIcon />}
@@ -202,43 +285,6 @@ export function Sidebar(props: Props) {
             Auto-rotate to the player on move
           </label>
         )}
-      </section>
-
-      <section className="moves" aria-label="Moves">
-        <div className="moves-head">
-          <span>#</span>
-          {PLAYER_META.map((m) => (
-            <span key={m.key} style={{ color: m.textColor }}>
-              {m.label}
-            </span>
-          ))}
-        </div>
-        <div className="moves-list" ref={listRef}>
-          {rows.length === 0 ? (
-            <p className="moves-empty">Moves will appear here. White opens.</p>
-          ) : (
-            rows.map((row) => (
-              <div key={row.n} className="moves-row">
-                <span className="moves-n">{row.n}</span>
-                {row.cells.map((cell, p) =>
-                  cell ? (
-                    <button
-                      key={p}
-                      type="button"
-                      className={`moves-cell${cell.i === shownRecord ? " is-shown" : ""}`}
-                      onClick={() => review.onJump(cell.i)}
-                      aria-current={cell.i === shownRecord ? "step" : undefined}
-                    >
-                      {cell.rec.san}
-                    </button>
-                  ) : (
-                    <span key={p} className="moves-cell" />
-                  ),
-                )}
-              </div>
-            ))
-          )}
-        </div>
       </section>
     </aside>
   );
