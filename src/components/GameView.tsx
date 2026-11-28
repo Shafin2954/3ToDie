@@ -31,7 +31,6 @@ interface Props {
   /** Whether this device runs the bots (local play, or the online host). */
   runBots: boolean;
   submit: (action: Action, expect: GameState) => void;
-  undo?: { can: boolean; run: () => void };
   /** Seats whose online player has dropped. */
   offline?: boolean[];
   prefs: Prefs;
@@ -86,6 +85,46 @@ export function GameView(props: Props) {
     ? state.clock.remaining.map((ms, p) => (p === state.turn && !state.result ? Math.max(0, ms - elapsedNow()) : ms))
     : null;
 
+  // ── Review: step back through earlier positions without changing the game.
+  // `reviewIdx` is a timeline index; null (or the last index) means "live".
+  const [reviewIdx, setReviewIdx] = useState<number | null>(null);
+  const lastIdx = session.timeline.length - 1;
+  const viewIdx = reviewIdx === null ? lastIdx : Math.min(Math.max(reviewIdx, 0), lastIdx);
+  const reviewing = viewIdx < lastIdx;
+  const shown = session.timeline[viewIdx];
+  const goTo = useCallback(
+    (idx: number) => setReviewIdx(idx >= lastIdx ? null : Math.max(0, idx)),
+    [lastIdx],
+  );
+  const stepBack = useCallback(() => goTo(viewIdx - 1), [goTo, viewIdx]);
+  const stepForward = useCallback(() => goTo(viewIdx + 1), [goTo, viewIdx]);
+  const backToLive = useCallback(() => setReviewIdx(null), []);
+  /** Jump to the position right after move record `n` (0-based). */
+  const jumpToRecord = useCallback(
+    (n: number) => {
+      const idx = session.timeline.findIndex((s) => s.history.length === n + 1);
+      if (idx >= 0) goTo(idx);
+    },
+    [session.timeline, goTo],
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (document.querySelector(".scrim, .promo-scrim")) return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        stepBack();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        stepForward();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [stepBack, stepForward]);
+
   const myPlayers = PLAYERS.filter(mine);
   const humanTurn = !state.result && mine(state.turn) && !isBot(seats[state.turn]);
   const allBots = seats.every(isBot);
@@ -139,7 +178,7 @@ export function GameView(props: Props) {
     if (!prev || prev === state) return;
     const moved = state.history.length === prev.history.length + 1;
     const sameGame = moved || state.history.length === prev.history.length;
-    // Only announce forward steps (a move, resignation or timeout) — not undos or resets.
+    // Only announce forward steps (a move, resignation or timeout) — not resyncs or resets.
     if (!sameGame || state.eliminations.length < prev.eliminations.length) return;
     const newElims = state.eliminations.slice(prev.eliminations.length);
     if (!moved && newElims.length === 0) return;
@@ -165,6 +204,18 @@ export function GameView(props: Props) {
     };
   }, [myTurnNow]);
 
+  // ── The big centred clock: mine if I hold one seat, otherwise the player on move.
+  const selfPlayer: Player | null = myPlayers.length === 1 ? myPlayers[0] : state.result ? null : state.turn;
+  const selfClock =
+    clocks && selfPlayer !== null && state.alive[selfPlayer]
+      ? {
+          player: selfPlayer,
+          ms: clocks[selfPlayer],
+          running: !state.result && state.turn === selfPlayer && !clockPaused,
+          label: myPlayers.length === 1 ? "Your clock" : `${seatName(seats, selfPlayer)} · on move`,
+        }
+      : null;
+
   const onMove = useCallback(
     (move: Move) => submit({ type: "move", move, elapsed: (pausedAt.current ?? Date.now()) - anchor.current.start }, state),
     [submit, state],
@@ -185,11 +236,11 @@ export function GameView(props: Props) {
       <h1 className="sr-only">Four-player chess game</h1>
       {props.banner}
       <Board
-        state={state}
+        state={shown}
         seats={seats}
         view={view}
-        interactive={humanTurn}
-        thinking={botTurn && !(allBots && paused)}
+        interactive={humanTurn && !reviewing}
+        thinking={!reviewing && botTurn && !(allBots && paused)}
         offline={props.offline}
         clocks={clocks}
         onMove={onMove}
@@ -197,7 +248,18 @@ export function GameView(props: Props) {
       <Sidebar
         state={state}
         seats={seats}
-        undo={props.undo}
+        review={{
+          reviewing,
+          shownPly: shown.history.length,
+          totalPly: state.history.length,
+          canBack: viewIdx > 0,
+          canForward: reviewing,
+          onBack: stepBack,
+          onForward: stepForward,
+          onLive: backToLive,
+          onJump: jumpToRecord,
+        }}
+        selfClock={selfClock}
         canResign={humanTurn}
         allBots={allBots && !!props.canPause}
         clocks={clocks}

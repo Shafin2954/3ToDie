@@ -19,13 +19,6 @@ function Icon({ children }: { children: ReactNode }) {
   );
 }
 
-export const UndoIcon = () => (
-  <Icon>
-    <path d="M9 14 4 9l5-5" />
-    <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
-  </Icon>
-);
-
 export const FlagIcon = () => (
   <Icon>
     <path d="M5 21V4" />
@@ -82,5 +75,11 @@ export const PlayIcon = () => (
 export const PauseIcon = () => (
   <Icon>
     <path d="M8 5v14M16 5v14" />
+  </Icon>
+);
+
+export const ChevronIcon = ({ dir }: { dir: "left" | "right" }) => (
+  <Icon>
+    <path d={dir === "left" ? "M15 5l-7 7 7 7" : "M9 5l7 7-7 7"} />
   </Icon>
 );

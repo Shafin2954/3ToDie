@@ -14,7 +14,6 @@ import {
   persistSession,
   restoreSession,
   sessionReducer,
-  undoTarget,
   validTimeControl,
 } from "./game/store";
 import {
@@ -134,21 +133,6 @@ export default function App() {
     dispatch({ type: "act", action, expect });
   }, []);
 
-  const undoLocal = useCallback(() => dispatch({ type: "undo" }), []);
-  useEffect(() => {
-    if (screen !== "local") return;
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
-        const t = e.target as HTMLElement | null;
-        if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
-        e.preventDefault();
-        undoLocal();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [screen, undoLocal]);
-
   const submitOnline = useCallback(
     (action: Action, expect: GameState) => {
       const s = room?.getView().session;
@@ -176,7 +160,6 @@ export default function App() {
         mine={(p) => !isBot(session.seats[p])}
         runBots
         submit={submitLocal}
-        undo={{ can: undoTarget(session) !== null, run: undoLocal }}
         prefs={prefs}
         setPrefs={setPrefs}
         canPause

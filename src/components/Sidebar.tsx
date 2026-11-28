@@ -3,12 +3,24 @@ import { type Player, PLAYERS } from "../engine/board";
 import { type GameState, type MoveRecord, isInCheck } from "../engine/rules";
 import { PLAYER_META, type Seat, isBot, seatName } from "../game/players";
 import { LOW_TIME_MS, formatClock } from "../game/clock";
-import { FlagIcon, PauseIcon, PlayIcon, RotateIcon, UndoIcon } from "./Icons";
+import { ChevronIcon, FlagIcon, PauseIcon, PlayIcon, RotateIcon } from "./Icons";
 
 interface Props {
   state: GameState;
   seats: Seat[];
-  undo?: { can: boolean; run: () => void };
+  review: {
+    reviewing: boolean;
+    /** Number of moves played in the position being shown. */
+    shownPly: number;
+    totalPly: number;
+    canBack: boolean;
+    canForward: boolean;
+    onBack: () => void;
+    onForward: () => void;
+    onLive: () => void;
+    onJump: (recordIndex: number) => void;
+  };
+  selfClock: { player: Player; ms: number; running: boolean; label: string } | null;
   canResign: boolean;
   allBots: boolean;
   paused: boolean;
@@ -25,19 +37,20 @@ interface Props {
 
 interface Row {
   n: number;
-  cells: (MoveRecord | null)[];
+  /** Each cell holds a move and its index in the game history. */
+  cells: ({ rec: MoveRecord; i: number } | null)[];
 }
 
 function toRows(history: MoveRecord[]): Row[] {
   const rows: Row[] = [];
   let last = -1;
-  for (const rec of history) {
+  history.forEach((rec, i) => {
     if (rows.length === 0 || rec.player <= last) {
       rows.push({ n: rows.length + 1, cells: [null, null, null, null] });
     }
-    rows[rows.length - 1].cells[rec.player] = rec;
+    rows[rows.length - 1].cells[rec.player] = { rec, i };
     last = rec.player;
-  }
+  });
   return rows;
 }
 
@@ -70,16 +83,25 @@ export function Sidebar(props: Props) {
   const h = headline(state, seats, props.allBots && props.paused);
   const check = !state.result && isInCheck(state, state.turn);
 
+  const { review } = props;
+  const shownRecord = review.shownPly - 1;
+
+  // Keep the newest move (or the one being reviewed) in view.
   useEffect(() => {
     const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [rows.length, state.history.length]);
+    if (!el) return;
+    const active = el.querySelector<HTMLElement>(".moves-cell.is-shown");
+    if (review.reviewing && active) active.scrollIntoView({ block: "nearest" });
+    else el.scrollTop = el.scrollHeight;
+  }, [rows.length, state.history.length, review.reviewing, review.shownPly]);
 
   useEffect(() => {
     if (!confirmFor) return;
     const t = window.setTimeout(() => setConfirmFor(null), 3500);
     return () => window.clearTimeout(t);
   }, [confirmFor]);
+
+  const sc = props.selfClock;
 
   return (
     <aside className="sidebar">
@@ -91,48 +113,59 @@ export function Sidebar(props: Props) {
         </div>
       </section>
 
+      {review.reviewing && (
+        <div className="review-bar" role="status">
+          <span>
+            Viewing move {review.shownPly} of {review.totalPly}
+          </span>
+          <button type="button" className="link-btn" onClick={review.onLive}>
+            Back to game
+          </button>
+        </div>
+      )}
+
+      {sc && (
+        <section
+          className={`self-clock${sc.running ? " running" : ""}${sc.ms < LOW_TIME_MS ? " low" : ""}`}
+          style={{ "--pc": PLAYER_META[sc.player].color, "--pc-ink": PLAYER_META[sc.player].text } as CSSProperties}
+          aria-label={`${sc.label}: ${formatClock(sc.ms)}`}
+        >
+          <span className="self-clock-label">{sc.label}</span>
+          <span className="self-clock-time">{formatClock(sc.ms)}</span>
+        </section>
+      )}
+
       <section className="standings" aria-label="Scores">
         {PLAYERS.map((p) => (
           <Standing key={p} p={p} state={state} seats={seats} offline={!!props.offline?.[p]} clock={props.clocks ? props.clocks[p] : null} />
         ))}
       </section>
 
-      <section className="moves">
-        <div className="moves-head">
-          <span>#</span>
-          {PLAYER_META.map((m) => (
-            <span key={m.key} style={{ color: m.textColor }}>
-              {m.label}
-            </span>
-          ))}
-        </div>
-        <div className="moves-list" ref={listRef}>
-          {rows.length === 0 ? (
-            <p className="moves-empty">Moves will appear here. White opens.</p>
-          ) : (
-            rows.map((row, i) => (
-              <div key={row.n} className={`moves-row${i === rows.length - 1 ? " latest" : ""}`}>
-                <span className="moves-n">{row.n}</span>
-                {row.cells.map((rec, p) => (
-                  <span key={p} className="moves-cell">
-                    {rec ? rec.san : ""}
-                  </span>
-                ))}
-              </div>
-            ))
-          )}
-        </div>
-      </section>
-
       {props.extra}
 
-      <section className={`controls${props.undo ? "" : " two"}`}>
-        {props.undo && (
-          <button type="button" className="btn" onClick={props.undo.run} disabled={!props.undo.can}>
-            <UndoIcon />
-            Undo
+      <section className="controls">
+        <div className="review-nav" role="group" aria-label="Step through moves">
+          <button
+            type="button"
+            className="btn btn-icon"
+            onClick={review.onBack}
+            disabled={!review.canBack}
+            aria-label="Previous move"
+            title="Previous move (←)"
+          >
+            <ChevronIcon dir="left" />
           </button>
-        )}
+          <button
+            type="button"
+            className="btn btn-icon"
+            onClick={review.onForward}
+            disabled={!review.canForward}
+            aria-label="Next move"
+            title="Next move (→)"
+          >
+            <ChevronIcon dir="right" />
+          </button>
+        </div>
         {props.allBots ? (
           <button type="button" className="btn" onClick={props.onTogglePause} disabled={!!state.result}>
             {props.paused ? <PlayIcon /> : <PauseIcon />}
@@ -142,7 +175,7 @@ export function Sidebar(props: Props) {
           <button
             type="button"
             className={`btn${isConfirming ? " btn-danger" : ""}`}
-            disabled={!props.canResign}
+            disabled={!props.canResign || review.reviewing}
             onClick={() => {
               if (isConfirming) {
                 setConfirmFor(null);
@@ -161,14 +194,51 @@ export function Sidebar(props: Props) {
           Rotate
         </button>
         {props.showAutoRotate && (
-        <label className="toggle">
-          <input type="checkbox" checked={props.autoRotate} onChange={props.onToggleAutoRotate} />
-          <span className="toggle-track">
-            <span className="toggle-thumb" />
-          </span>
-          Auto-rotate to the player on move
-        </label>
+          <label className="toggle">
+            <input type="checkbox" checked={props.autoRotate} onChange={props.onToggleAutoRotate} />
+            <span className="toggle-track">
+              <span className="toggle-thumb" />
+            </span>
+            Auto-rotate to the player on move
+          </label>
         )}
+      </section>
+
+      <section className="moves" aria-label="Moves">
+        <div className="moves-head">
+          <span>#</span>
+          {PLAYER_META.map((m) => (
+            <span key={m.key} style={{ color: m.textColor }}>
+              {m.label}
+            </span>
+          ))}
+        </div>
+        <div className="moves-list" ref={listRef}>
+          {rows.length === 0 ? (
+            <p className="moves-empty">Moves will appear here. White opens.</p>
+          ) : (
+            rows.map((row) => (
+              <div key={row.n} className="moves-row">
+                <span className="moves-n">{row.n}</span>
+                {row.cells.map((cell, p) =>
+                  cell ? (
+                    <button
+                      key={p}
+                      type="button"
+                      className={`moves-cell${cell.i === shownRecord ? " is-shown" : ""}`}
+                      onClick={() => review.onJump(cell.i)}
+                      aria-current={cell.i === shownRecord ? "step" : undefined}
+                    >
+                      {cell.rec.san}
+                    </button>
+                  ) : (
+                    <span key={p} className="moves-cell" />
+                  ),
+                )}
+              </div>
+            ))
+          )}
+        </div>
       </section>
     </aside>
   );

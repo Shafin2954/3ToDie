@@ -10,7 +10,7 @@ A polished, single-page four-player chess game for the browser. Play pass-and-pl
 - **Design** — classic flat cburnett pieces in each player's colour, smooth move animations, click *or* drag to move, board that rotates to face the player on move, per-player ambient glow, synthesized sound effects, responsive, with an edge-to-edge board on phones.
 - **Time control** — no clock, 1|1, 3|2, 5|3, 10|5 or 15|10 (minutes | seconds added per move). Running out of time knocks you out. Online, the host's clock is authoritative.
 - **Online multiplayer** — host a room, share the link, friends take seats; open seats are filled by bots.
-- **Undo**, resign (with confirm), pause for all-bot games, and automatic save/resume across reloads.
+- **Review** earlier positions with ‹ › (or ← →, or click a move), resign (with confirm), pause for all-bot games, and automatic save/resume across reloads. There is no undo.
 
 ## Online play (no server needed)
 

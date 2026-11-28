@@ -1,5 +1,5 @@
 import { type GameState, type Move, type TimeControl, applyMove, newGame, resign, timeout } from "../engine/rules";
-import { type Seat, isBot } from "./players";
+import type { Seat } from "./players";
 import { load, remove, save } from "./storage";
 
 /** `elapsed` is the time the mover spent on a move, in ms (timed games only). */
@@ -16,8 +16,7 @@ export interface Session {
 
 export type SessionEvent =
   | { type: "start"; seats: Seat[]; timeControl: TimeControl | null }
-  | { type: "act"; action: Action; expect: GameState }
-  | { type: "undo" };
+  | { type: "act"; action: Action; expect: GameState };
 
 export const current = (s: Session) => s.timeline[s.timeline.length - 1];
 
@@ -47,34 +46,19 @@ export function buildSession(seats: Seat[], timeControl: TimeControl | null, act
   return s;
 }
 
-/** Positions you can undo back to: the latest earlier one where a human is on move. */
-export function undoTarget(s: Session): number | null {
-  if (!s.seats.some((x) => !isBot(x))) return null;
-  for (let i = s.timeline.length - 2; i >= 0; i--) {
-    const st = s.timeline[i];
-    if (!isBot(s.seats[st.turn])) return i;
-  }
-  return null;
-}
-
 export function sessionReducer(s: Session | null, ev: SessionEvent): Session | null {
   if (ev.type === "start") return startSession(ev.seats, ev.timeControl);
   if (!s) return s;
   const cur = current(s);
   switch (ev.type) {
     case "act": {
-      // Ignore stale requests (e.g. a bot finishing after an undo).
+      // Ignore stale requests (e.g. a bot finishing after the position moved on).
       if (ev.expect !== cur || cur.result) return s;
       try {
         return performOn(s, ev.action);
       } catch {
         return s;
       }
-    }
-    case "undo": {
-      const target = undoTarget(s);
-      if (target === null) return s;
-      return { ...s, timeline: s.timeline.slice(0, target + 1), actions: s.actions.slice(0, target) };
     }
   }
 }
