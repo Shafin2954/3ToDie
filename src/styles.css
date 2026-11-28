@@ -2319,9 +2319,25 @@ kbd {
   background: #c73b3f;
 }
 
+/* Small boards: keep name, clock and score; the avatar shrinks to make room. */
 @container (max-width: 520px) {
-  .corner-score {
-    display: none;
+  .corner-inner {
+    gap: 0.6cqw;
+    padding: 0.8cqw;
+  }
+  .corner-avatar {
+    width: 4.6cqw;
+    height: 4.6cqw;
+  }
+  .corner-clock {
+    margin: 0;
+    padding: 0 0.9cqw;
+  }
+  .corner-score .num {
+    font-size: 12px;
+  }
+  .corner-score .pts {
+    font-size: 8px;
   }
 }
 
