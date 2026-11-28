@@ -23,11 +23,25 @@ export const presetFor = (tc: TimeControl | null) =>
   CLOCK_PRESETS.find((p) => (p.tc === null ? tc === null : !!tc && p.tc.initial === tc.initial && p.tc.increment === tc.increment)) ??
   null;
 
+export const CUSTOM_LIMITS = { minMinutes: 0.5, maxMinutes: 90, maxIncrement: 60 };
+
+/** 0.5 → "½", 1.5 → "1½", 7 → "7". */
+export function formatMinutes(m: number): string {
+  const whole = Math.floor(m);
+  const half = m - whole >= 0.5;
+  if (!half) return String(whole);
+  return whole === 0 ? "½" : `${whole}½`;
+}
+
+/** Compact "7 | 5" form. */
+export const shortLabel = (tc: TimeControl) => `${formatMinutes(tc.initial / 60_000)} | ${tc.increment / 1000}`;
+
 export function describeTimeControl(tc: TimeControl | null): string {
-  if (!tc) return "No clock";
+  if (!tc) return "No time limit";
   const m = tc.initial / 60_000;
   const inc = tc.increment / 1000;
-  return `${m} min${inc ? ` + ${inc}s per move` : ""}`;
+  const base = m < 1 ? `${m * 60} seconds each` : `${formatMinutes(m)} min each`;
+  return inc ? `${base}, +${inc}s per move` : base;
 }
 
 /** 4:05, or 9.4 under twenty seconds. */

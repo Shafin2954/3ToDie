@@ -182,6 +182,7 @@ export function GameView(props: Props) {
 
   return (
     <main className="main main-game">
+      <h1 className="sr-only">Four-player chess game</h1>
       {props.banner}
       <Board
         state={state}

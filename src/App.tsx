@@ -278,7 +278,7 @@ export default function App() {
         </button>
         <nav className="topbar-actions">
           {screen === "local" && (
-            <button type="button" className="btn btn-ghost" onClick={() => setScreen("home")}>
+            <button type="button" className="btn btn-ghost" onClick={() => setScreen("home")} aria-label="New game">
               <PlusIcon />
               <span className="hide-sm">New game</span>
             </button>

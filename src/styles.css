@@ -8,7 +8,7 @@
   --line-2: rgba(255, 255, 255, 0.14);
   --text: #f1efe9;
   --text-2: #a9abb6;
-  --text-3: #6f7280;
+  --text-3: #8a8d9a;
   --sq-light: #e6e1d6;
   --sq-dark: #b2aa9b;
   --ink: #16171c;
@@ -844,7 +844,8 @@ button {
 }
 
 .standings {
-  display: grid;
+  /* On wide screens the corner cards already show names, clocks and scores. */
+  display: none;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
@@ -1497,6 +1498,9 @@ kbd {
     height: auto;
     min-height: 0;
   }
+  .standings {
+    display: grid;
+  }
   .moves {
     flex: none;
     height: 240px;
@@ -1697,7 +1701,7 @@ kbd {
   border: 1px solid var(--line);
 }
 
-.online-card h3 {
+.online-card h2 {
   margin: 0;
   font-family: var(--font-display);
   font-size: 22px;
@@ -2037,9 +2041,9 @@ kbd {
 
 .clock-options {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 6px;
-  max-width: 520px;
+  max-width: 600px;
 }
 
 .clock-option {
@@ -2059,10 +2063,13 @@ kbd {
   border-color: var(--line-2);
 }
 
-.clock-option.on {
+.clock-option.on,
+.clock-option.on:hover:not(:disabled),
+.clock-option.on:disabled {
   background: var(--text);
   border-color: transparent;
   color: var(--ink);
+  opacity: 1;
 }
 
 .clock-option:disabled {
@@ -2085,7 +2092,116 @@ kbd {
 }
 
 .clock-option.on .clock-option-hint {
-  color: rgba(22, 23, 28, 0.6);
+  color: rgba(22, 23, 28, 0.68);
+}
+
+.clock-readonly {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+.clock-custom {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  max-width: 600px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  animation: pop-in 200ms var(--ease);
+}
+
+.stepper {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.stepper-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.stepper-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stepper-btn {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  font-size: 18px;
+  line-height: 1;
+  transition: background 150ms ease;
+}
+
+.stepper-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.stepper-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.stepper-value {
+  flex: 1;
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.stepper-range {
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  background: transparent;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.stepper-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(to right, var(--text) var(--fill), var(--line-2) var(--fill));
+}
+
+.stepper-range::-moz-range-track {
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(to right, var(--text) var(--fill), var(--line-2) var(--fill));
+}
+
+.stepper-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+}
+
+.stepper-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text);
 }
 
 .lobby-clock .clock-picker {
@@ -2171,7 +2287,11 @@ kbd {
 
 @media (max-width: 720px) {
   .clock-options {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    width: 100%;
+  }
+  .clock-custom {
+    width: 100%;
   }
   .clock-picker {
     align-items: center;

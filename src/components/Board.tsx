@@ -197,7 +197,7 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
         onPointerUp={(e) => endDrag(e, false)}
         onPointerCancel={(e) => endDrag(e, true)}
         onContextMenu={(e) => e.preventDefault()}
-        role="grid"
+        role="group"
         aria-label="Four-player chess board"
       >
         <div className="squares">

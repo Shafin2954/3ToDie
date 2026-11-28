@@ -54,7 +54,7 @@ export function OnlineHome({ name, onName, joinCode, resumeCode, onCreate, onJoi
 
       <div className="online-cards">
         <section className="online-card">
-          <h3>Host a room</h3>
+          <h2>Host a room</h2>
           <p>Get a link to share. You pick who sits where; empty seats become bots.</p>
           <button type="button" className="btn btn-primary" disabled={!named} onClick={onCreate}>
             Create room
@@ -67,7 +67,7 @@ export function OnlineHome({ name, onName, joinCode, resumeCode, onCreate, onJoi
         </section>
 
         <form className="online-card" onSubmit={join}>
-          <h3>Join a room</h3>
+          <h2>Join a room</h2>
           <p>Enter the {CODE_LENGTH}-letter code from your host, or just open their link.</p>
           <input
             className="code-input"
@@ -141,6 +141,7 @@ export function Lobby({ view, room, onLeave }: LobbyProps) {
 
   return (
     <div className="lobby">
+      <h1 className="sr-only">Game lobby, room {view.code}</h1>
       <header className="lobby-head">
         <p className="eyebrow">{isHost ? "Your room" : "Room"}</p>
         <div className="room-code" aria-label={`Room code ${view.code}`}>
