@@ -201,6 +201,13 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
       <p className="rules-tip">
         Tip: click a piece to see its moves, or drag it. Press <kbd>Esc</kbd> to deselect.
       </p>
+      <p className="rules-credit">
+        Piece artwork by Colin M.L. Burnett, used under the{" "}
+        <a href="./cburnett-pieces-license.txt" target="_blank" rel="noreferrer">
+          BSD license
+        </a>
+        .
+      </p>
     </Modal>
   );
 }

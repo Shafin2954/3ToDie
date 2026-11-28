@@ -7,7 +7,7 @@ A polished, single-page four-player chess game for the browser. Play pass-and-pl
 - **160-square cross board** — Red, Blue, Yellow and Green, clockwise turn order.
 - **Complete rules engine** — check, checkmate, stalemate, castling on both sides, promotion (with piece choice) on the 8th rank, king capture, grey "dead" armies, scoring, fifty-move and insufficient-material draws.
 - **Bots** — easy and hard, running locally.
-- **Design** — original SVG piece set, smooth move animations, click *or* drag to move, board that rotates to face the player on move, per-player ambient glow, synthesized sound effects, responsive down to phone width.
+- **Design** — classic flat cburnett pieces in each player's colour, smooth move animations, click *or* drag to move, board that rotates to face the player on move, per-player ambient glow, synthesized sound effects, responsive, with an edge-to-edge board on phones.
 - **Time control** — no clock, 1|1, 3|2, 5|3, 10|5 or 15|10 (minutes | seconds added per move). Running out of time knocks you out. Online, the host's clock is authoritative.
 - **Online multiplayer** — host a room, share the link, friends take seats; open seats are filled by bots.
 - **Undo**, resign (with confirm), pause for all-bot games, and automatic save/resume across reloads.
@@ -54,5 +54,7 @@ npm run dev        # local dev server
 npm test           # engine tests (rules + simulated full games)
 npm run build      # type-check + production build into dist/
 ```
+
+Piece artwork: the "cburnett" set by Colin M.L. Burnett (Wikimedia Commons), used under the BSD license and recoloured per player — see `LICENSES/cburnett-pieces.txt`.
 
 Built with React 19, TypeScript and Vite. The rules engine (`src/engine`) is framework-free and fully unit-tested.

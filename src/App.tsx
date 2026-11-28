@@ -5,7 +5,6 @@ import { GameView, type Prefs } from "./components/GameView";
 import { RulesDialog } from "./components/Dialogs";
 import { BookIcon, PlusIcon, SoundIcon } from "./components/Icons";
 import { ConnectionBanner, Lobby, OnlineHome, RoomPanel } from "./components/Online";
-import { PieceDefs } from "./components/PieceIcon";
 import { Setup, type SetupMode } from "./components/Setup";
 import { PLAYER_META, type Seat, defaultSeats, isBot } from "./game/players";
 import { load, save } from "./game/storage";
@@ -249,7 +248,6 @@ export default function App() {
 
   return (
     <div className="app" style={{ "--accent": accent !== null ? PLAYER_META[accent].color : "#8b8fa3" } as CSSProperties}>
-      <PieceDefs />
       <div className="ambient" aria-hidden="true">
         {PLAYERS.map((p) => (
           <span
