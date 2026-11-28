@@ -150,8 +150,9 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
         <section>
           <h3>The board</h3>
           <p>
-            Fourteen squares across with the corners cut away — 160 squares in all. White, Gold, Black
-            and Gray each start on their own arm and move in clockwise order, White first.
+            Fourteen squares across with the corners cut away — 160 squares in all.{" "}
+            {PLAYER_META.slice(0, 3).map((m) => m.label).join(", ")} and {PLAYER_META[3].label} each start on
+            their own arm and move in clockwise order, {PLAYER_META[0].label} first.
           </p>
         </section>
         <section>

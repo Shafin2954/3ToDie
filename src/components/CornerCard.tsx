@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react";
 import { type Player, SIZE } from "../engine/board";
 import type { GameState } from "../engine/rules";
-import { PLAYER_META, type Seat, isBot } from "../game/players";
+import { PLAYER_META, type Seat, displayName, isBot } from "../game/players";
 import { LOW_TIME_MS, formatClock } from "../game/clock";
 import { PieceIcon } from "./PieceIcon";
 
@@ -62,7 +62,7 @@ export function CornerCard({ player, seat, state, inCheck, thinking, offline, cl
     status = isBot(seat) ? `Bot · ${seat.kind}` : "Player";
   }
 
-  const name = seat.name.trim() || meta.label;
+  const name = displayName(seat, player);
 
   return (
     <div

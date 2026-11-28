@@ -4,7 +4,7 @@ A polished, single-page four-player chess game for the browser. Play pass-and-pl
 
 ## Features
 
-- **160-square cross board** — White, Gold, Black and Gray, clockwise turn order. Five board themes (Sage, Olive, Stone, Charcoal, Sky), each checked so every army stays clearly visible.
+- **160-square cross board** — White, Gold, Black and Gray, clockwise turn order. Seven colour themes, each a full set of board and army colours: Classic, Vintage, Jewel, Pastel, Terracotta, Rose & Sage, Dusk. Each was measured so the armies stay distinct and visible on their board.
 - **Complete rules engine** — check, checkmate, stalemate, castling on both sides, promotion (with piece choice) on the 8th rank, king capture, grey "dead" armies, scoring, fifty-move and insufficient-material draws.
 - **Bots** — easy and hard, running locally.
 - **Design** — classic flat cburnett pieces in each player's colour, smooth move animations, click *or* drag to move, board that rotates to face the player on move, per-player ambient glow, synthesized sound effects, responsive, with an edge-to-edge board on phones.

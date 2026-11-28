@@ -6,7 +6,7 @@ import { RulesDialog } from "./components/Dialogs";
 import { BookIcon, PlusIcon, SoundIcon } from "./components/Icons";
 import { ConnectionBanner, Lobby, OnlineHome, RoomPanel } from "./components/Online";
 import { Setup, type SetupMode } from "./components/Setup";
-import { PLAYER_META, type Seat, defaultSeats, isBot } from "./game/players";
+import { PLAYER_META, type Seat, applyArmies, defaultSeats, isBot } from "./game/players";
 import { DEFAULT_THEME, themeById } from "./game/themes";
 import { ThemePicker } from "./components/ThemePicker";
 import { load, save } from "./game/storage";
@@ -56,6 +56,9 @@ export default function App() {
   const [room, setRoom] = useState<AnyRoom | null>(null);
   const [confirmLeave, setConfirmLeave] = useState(false);
   const view = useRoomView(room);
+
+  // Swap in the active theme's army colours before anything below renders.
+  applyArmies(themeById(prefs.theme ?? DEFAULT_THEME).players);
 
   const setPrefs = useCallback((fn: (p: Prefs) => Prefs) => setPrefsState(fn), []);
   useEffect(() => save("3todie:prefs", prefs), [prefs]);
@@ -230,7 +233,7 @@ export default function App() {
   }
 
   const inRoom = screen === "online" && !!room;
-  const theme = themeById(prefs.board ?? DEFAULT_THEME);
+  const theme = themeById(prefs.theme ?? DEFAULT_THEME);
 
   return (
     <div
@@ -287,7 +290,7 @@ export default function App() {
               {confirmLeave ? (view?.role === "host" ? "Close room for all?" : "Leave game?") : view?.role === "host" ? "Close room" : "Leave"}
             </button>
           )}
-          <ThemePicker value={theme.id} onChange={(id) => setPrefs((p) => ({ ...p, board: id }))} />
+          <ThemePicker value={theme.id} onChange={(id) => setPrefs((p) => ({ ...p, theme: id }))} />
           <button type="button" className="icon-btn" onClick={() => setShowRules(true)} aria-label="How to play">
             <BookIcon />
           </button>

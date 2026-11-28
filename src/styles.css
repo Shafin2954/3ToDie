@@ -2598,3 +2598,30 @@ button.moves-cell.is-shown {
 .theme-swatch i {
   display: block;
 }
+
+.theme-pop {
+  width: 220px;
+}
+
+.theme-opt-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.theme-opt-name {
+  line-height: 1.1;
+}
+
+.theme-armies {
+  display: flex;
+  gap: 4px;
+}
+
+.theme-armies i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
+}

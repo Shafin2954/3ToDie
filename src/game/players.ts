@@ -2,7 +2,7 @@ import type { Player } from "../engine/board";
 import type { BotLevel } from "../engine/bot";
 
 export interface PlayerMeta {
-  key: "white" | "gold" | "black" | "gray";
+  key: string;
   label: string;
   /** Accent colour for this player in the interface (always readable on the dark UI). */
   color: string;
@@ -17,15 +17,20 @@ export interface PlayerMeta {
 }
 
 /**
- * Turn order: White → Gold → Black → Gray. White faces Black and Gold faces Gray.
- * Muted tones chosen for separation (closest pair ΔE2000 26.3) on a sage board.
+ * The four armies of the active colour theme (see game/themes), in seat order.
+ * This is a live ES-module binding: `applyArmies` swaps it when the theme changes and
+ * the app re-renders, so every component reads the current colours.
  */
-export const PLAYER_META: readonly PlayerMeta[] = [
-  { key: "white", label: "White", color: "#f1efe9", piece: "#f7f1e5", dark: false, text: "#16171c", textColor: "#f1efe9" },
-  { key: "gold", label: "Gold", color: "#ceac68", piece: "#90702a", dark: false, text: "#16171c", textColor: "#ceac68" },
-  { key: "black", label: "Black", color: "#5e646b", piece: "#1f2027", dark: true, text: "#f1efe9", textColor: "#949aa3" },
-  { key: "gray", label: "Gray", color: "#999fa6", piece: "#8d9399", dark: false, text: "#16171c", textColor: "#999fa6" },
+export let PLAYER_META: readonly PlayerMeta[] = [
+  { key: "p0", label: "White", color: "#f1efe9", piece: "#f7f1e5", dark: false, text: "#16171c", textColor: "#f1efe9" },
+  { key: "p1", label: "Gold", color: "#ceac68", piece: "#90702a", dark: false, text: "#16171c", textColor: "#ceac68" },
+  { key: "p2", label: "Black", color: "#5e646b", piece: "#1f2027", dark: true, text: "#f1efe9", textColor: "#949aa3" },
+  { key: "p3", label: "Gray", color: "#999fa6", piece: "#8d9399", dark: false, text: "#16171c", textColor: "#999fa6" },
 ];
+
+export function applyArmies(armies: readonly PlayerMeta[]) {
+  PLAYER_META = armies;
+}
 
 export type SeatKind = "human" | BotLevel;
 
@@ -49,7 +54,17 @@ export function defaultSeats(): Seat[] {
   ];
 }
 
-export function seatName(seats: readonly Seat[], p: Player): string {
-  const n = seats[p]?.name.trim();
-  return n || PLAYER_META[p].label;
+/** Every army name any colour theme uses for each seat; registered by game/themes. */
+const DEFAULT_LABELS: Set<string>[] = [new Set(), new Set(), new Set(), new Set()];
+export function registerDefaultLabels(labels: readonly string[]) {
+  labels.forEach((l, i) => DEFAULT_LABELS[i]?.add(l.toLowerCase()));
 }
+
+/** A seat left at its army's default name follows the current theme ("White" → "Brick"). */
+export function displayName(seat: Seat | undefined, p: Player): string {
+  const n = seat?.name.trim();
+  if (!n || DEFAULT_LABELS[p].has(n.toLowerCase())) return PLAYER_META[p].label;
+  return n;
+}
+
+export const seatName = (seats: readonly Seat[], p: Player) => displayName(seats[p], p);

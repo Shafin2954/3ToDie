@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BOARD_THEMES } from "../game/themes";
+import { THEMES } from "../game/themes";
 import { BoardIcon } from "./Icons";
 
 interface Props {
@@ -7,7 +7,7 @@ interface Props {
   onChange: (id: string) => void;
 }
 
-/** Header button that opens a small panel of board colour themes. */
+/** Header button that opens the colour themes: each is a board plus its four armies. */
 export function ThemePicker({ value, onChange }: Props) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -33,7 +33,7 @@ export function ThemePicker({ value, onChange }: Props) {
       <button
         type="button"
         className="icon-btn"
-        aria-label="Board theme"
+        aria-label="Colour theme"
         aria-expanded={open}
         aria-haspopup="true"
         onClick={() => setOpen((o) => !o)}
@@ -41,9 +41,9 @@ export function ThemePicker({ value, onChange }: Props) {
         <BoardIcon />
       </button>
       {open && (
-        <div className="theme-pop" role="radiogroup" aria-label="Board theme">
-          <p className="theme-pop-title">Board</p>
-          {BOARD_THEMES.map((t) => (
+        <div className="theme-pop" role="radiogroup" aria-label="Colour theme">
+          <p className="theme-pop-title">Theme</p>
+          {THEMES.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -58,7 +58,14 @@ export function ThemePicker({ value, onChange }: Props) {
                 <i style={{ background: t.dark }} />
                 <i style={{ background: t.light }} />
               </span>
-              {t.name}
+              <span className="theme-opt-text">
+                <span className="theme-opt-name">{t.name}</span>
+                <span className="theme-armies" aria-hidden="true">
+                  {t.players.map((p) => (
+                    <i key={p.key} style={{ background: p.piece }} />
+                  ))}
+                </span>
+              </span>
             </button>
           ))}
         </div>
