@@ -58,9 +58,13 @@ export interface MoveRecord {
   san: string;
 }
 
+/** Why the game stopped. The winner is always decided by points (Free-for-All rules). */
+export type EndReason = "three players out" | "fifty-move rule" | "insufficient material" | "win claimed";
+
 export type GameResult =
-  | { kind: "win"; winner: Player }
-  | { kind: "draw"; reason: "fifty-move rule" | "insufficient material" };
+  | { kind: "win"; winner: Player; reason: EndReason }
+  /** Only when the top players finish level on points and both survived. */
+  | { kind: "draw"; reason: EndReason };
 
 export interface GameState {
   board: Board;
@@ -82,6 +86,14 @@ export interface GameState {
 /** Points for capturing a piece belonging to a player still in the game. */
 export const PIECE_POINTS: Record<PieceType, number> = { P: 1, N: 3, B: 5, R: 5, Q: 9, K: 20 };
 export const CHECKMATE_POINTS = 20;
+/** Being stalemated earns the stalemated player 20 points. */
+export const STALEMATE_POINTS = 20;
+/** Each player still in the game when it ends in a draw by rule. */
+export const DRAW_POINTS = 10;
+/** With two players left, a lead of this many points lets the leader claim the win. */
+export const CLAIM_LEAD = 21;
+/** Checking several kings with one move: [two kings, three kings], by a queen vs by any other piece. */
+const MULTI_CHECK = { queen: [1, 5], other: [5, 20] } as const;
 /** Fifty moves for each of four players. */
 export const QUIET_PLY_LIMIT = 200;
 
@@ -409,16 +421,12 @@ function passTurn(s: GameState, from: Player) {
   let next = nextAlive(s.alive, from);
   for (;;) {
     if (aliveCount(s) <= 1) {
-      s.result = { kind: "win", winner: s.alive.findIndex(Boolean) as Player };
-      s.turn = s.result.winner;
+      finish(s, "three players out");
       return;
     }
-    if (s.quietPlies >= QUIET_PLY_LIMIT) {
-      s.result = { kind: "draw", reason: "fifty-move rule" };
-      return;
-    }
-    if (onlyKingsRemain(s)) {
-      s.result = { kind: "draw", reason: "insufficient material" };
+    if (s.quietPlies >= QUIET_PLY_LIMIT || onlyKingsRemain(s)) {
+      for (const p of PLAYERS) if (s.alive[p]) s.scores[p] += DRAW_POINTS;
+      finish(s, s.quietPlies >= QUIET_PLY_LIMIT ? "fifty-move rule" : "insufficient material");
       return;
     }
     if (legalMoves(s, next).length > 0) {
@@ -440,10 +448,47 @@ function passTurn(s: GameState, from: Player) {
       s.scores[mater] += CHECKMATE_POINTS;
       eliminate(s, next, "checkmate", mater);
     } else {
+      s.scores[next] += STALEMATE_POINTS;
       eliminate(s, next, "stalemate", null);
     }
     next = nextAlive(s.alive, next);
   }
+}
+
+/**
+ * Final placings: most points first. Ties are broken by survival — a player still in
+ * the game ranks above one who was knocked out, and later knock-outs rank above earlier ones.
+ */
+export function standings(s: GameState): Player[] {
+  const outAt = (p: Player) => {
+    const i = s.eliminations.findIndex((e) => e.player === p);
+    return i < 0 ? Infinity : i;
+  };
+  return [...PLAYERS].sort((a, b) => s.scores[b] - s.scores[a] || outAt(b) - outAt(a));
+}
+
+function finish(s: GameState, reason: EndReason) {
+  const order = standings(s);
+  const [a, b] = order;
+  const tied = s.scores[a] === s.scores[b] && s.alive[a] && s.alive[b];
+  s.result = tied ? { kind: "draw", reason } : { kind: "win", winner: a, reason };
+  if (!tied) s.turn = a;
+}
+
+/** Two players left and the one on move leads by at least CLAIM_LEAD points. */
+export function canClaimWin(s: GameState): boolean {
+  if (s.result || aliveCount(s) !== 2) return false;
+  const other = nextAlive(s.alive, s.turn);
+  return s.scores[s.turn] - s.scores[other] >= CLAIM_LEAD;
+}
+
+/** The leader ends the game; the other remaining player receives 20 points (official FFA rule). */
+export function claimWin(state: GameState): GameState {
+  if (!canClaimWin(state)) throw new Error("A win can't be claimed now");
+  const s = cloneState(state);
+  s.scores[nextAlive(s.alive, s.turn)] += CHECKMATE_POINTS;
+  finish(s, "win claimed");
+  return s;
 }
 
 function cloneState(state: GameState): GameState {
@@ -503,6 +548,17 @@ export function applyMove(state: GameState, move: Move, elapsed = 0): GameState 
   const elimsBefore = s.eliminations.length;
   if (captured && captured.type === "K" && state.alive[captured.owner]) {
     eliminate(s, captured.owner, "king captured", p);
+  }
+
+  // Checking two or three kings with one move earns a bonus.
+  const checked = PLAYERS.filter((q) => {
+    if (q === p || !s.alive[q]) return false;
+    const k = findKing(s.board, q);
+    return k >= 0 && isAttacked(s.board, k, (o) => o === p);
+  }).length;
+  if (checked >= 2) {
+    const table = s.board[legal.to]?.type === "Q" ? MULTI_CHECK.queen : MULTI_CHECK.other;
+    s.scores[p] += table[Math.min(checked, 3) - 2];
   }
 
   const record: MoveRecord = { player: p, move: legal, piece: piece.type, captured, san: "" };

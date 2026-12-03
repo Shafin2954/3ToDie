@@ -1,9 +1,13 @@
-import { type GameState, type Move, type TimeControl, applyMove, newGame, resign, timeout } from "../engine/rules";
+import { type GameState, type Move, type TimeControl, applyMove, claimWin, newGame, resign, timeout } from "../engine/rules";
 import type { Seat } from "./players";
 import { load, remove, save } from "./storage";
 
 /** `elapsed` is the time the mover spent on a move, in ms (timed games only). */
-export type Action = { type: "move"; move: Move; elapsed?: number } | { type: "resign" } | { type: "timeout" };
+export type Action =
+  | { type: "move"; move: Move; elapsed?: number }
+  | { type: "resign" }
+  | { type: "timeout" }
+  | { type: "claim" };
 
 export interface Session {
   seats: Seat[];
@@ -32,6 +36,8 @@ export function perform(state: GameState, action: Action): GameState {
       return resign(state);
     case "timeout":
       return timeout(state);
+    case "claim":
+      return claimWin(state);
   }
 }
 

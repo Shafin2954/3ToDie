@@ -444,6 +444,8 @@ export class HostRoom extends Room {
       else act = { type: "move", move: action.move, elapsed: Math.min(spent, left) };
     } else if (action.type === "resign") {
       act = { type: "resign" };
+    } else if (action.type === "claim") {
+      act = { type: "claim" };
     } else {
       return false;
     }

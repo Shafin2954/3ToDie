@@ -8,7 +8,10 @@ import {
   isInCheck,
   legalMoves,
   newGame,
+  canClaimWin,
+  claimWin,
   resign,
+  standings,
   timeout,
 } from "./rules";
 
@@ -153,7 +156,7 @@ describe("check and legality", () => {
     expect(after.scores[2]).toBe(20);
   });
 
-  it("eliminates a stalemated player without awarding points", () => {
+  it("eliminates a stalemated player and awards them 20 points", () => {
     const s = emptyState(3);
     put(s.board, 13, 3, "K", 0); // red king in the corner of its arm (d1)
     put(s.board, 7, 0, "K", 1);
@@ -170,7 +173,7 @@ describe("check and legality", () => {
     const after = applyMove(s, quiet);
     expect(after.alive[0]).toBe(false);
     expect(after.eliminations[0].reason).toBe("stalemate");
-    expect(after.scores).toEqual([0, 0, 0, 0]);
+    expect(after.scores).toEqual([20, 0, 0, 0]);
   });
 });
 
@@ -227,13 +230,86 @@ describe("resignation and game end", () => {
     expect(s.turn).toBe(1);
     s = resign(s);
     s = resign(s);
-    expect(s.result).toEqual({ kind: "win", winner: 3 });
+    expect(s.result).toEqual({ kind: "win", winner: 3, reason: "three players out" });
   });
 
   it("refuses illegal moves", () => {
     const s = newGame();
     expect(() => applyMove(s, { from: sqAt(12, 7), to: sqAt(9, 7) })).toThrow();
     expect(() => applyMove(s, { from: sqAt(1, 6), to: sqAt(2, 6) })).toThrow(); // not yellow's turn
+  });
+});
+
+describe("Free-for-All scoring (chess.com rules)", () => {
+  it("the winner is the player with most points, not the survivor", () => {
+    let s = newGame();
+    s.scores = [30, 0, 0, 0];
+    s = resign(s); // White (30 pts) resigns
+    s = resign(s);
+    s = resign(s); // Green survives with 0
+    expect(s.result).toEqual({ kind: "win", winner: 0, reason: "three players out" });
+    expect(standings(s)).toEqual([0, 3, 2, 1]);
+  });
+
+  it("breaks ties by survival", () => {
+    let s = newGame();
+    s = resign(s);
+    s = resign(s);
+    s = resign(s);
+    expect(standings(s)).toEqual([3, 2, 1, 0]);
+  });
+
+  it("lets a leader with 21+ points claim the win when two players remain", () => {
+    let s = newGame();
+    s.scores = [25, 0, 0, 3];
+    s = resign(s); // Red out → Blue on move
+    s = resign(s); // Blue out → Yellow on move
+    expect(canClaimWin(s)).toBe(false); // three players left
+    s = resign(s); // ... game ends (Red 25 pts wins on points)
+    expect(s.result?.kind).toBe("win");
+
+    let t = newGame();
+    t.scores = [0, 2, 0, 24];
+    t = resign(t); // Red out, Blue on move
+    t = resign(t); // Blue out, Yellow on move
+    t.turn = 3; // Green to move, leading Yellow by 24
+    expect(canClaimWin(t)).toBe(true);
+    const c = claimWin(t);
+    expect(c.result).toEqual({ kind: "win", winner: 3, reason: "win claimed" });
+    expect(c.scores[2]).toBe(20); // the other remaining player receives 20
+    expect(() => claimWin(newGame())).toThrow();
+  });
+
+  it("gives every remaining player 10 when the game is drawn by rule", () => {
+    const s = withKings(emptyState(0));
+    put(s.board, 12, 7, "P", 0);
+    put(s.board, 5, 7, "P", 2);
+    const after = applyMove(s, { from: sqAt(12, 7), to: sqAt(11, 7) });
+    expect(after.result).toBeNull();
+    const t = withKings(emptyState(0));
+    put(t.board, 12, 8, "P", 1); // the king captures the last non-king piece, leaving only kings
+    const done = applyMove(t, { from: sqAt(13, 7), to: sqAt(12, 8) });
+    expect(done.result?.reason).toBe("insufficient material");
+    expect(done.scores).toEqual([11, 10, 10, 10]);
+  });
+
+  it("awards a bonus for checking two kings with one move", () => {
+    const s = emptyState(0);
+    put(s.board, 13, 3, "K", 0);
+    put(s.board, 7, 0, "K", 1);
+    put(s.board, 0, 6, "K", 2);
+    put(s.board, 6, 13, "K", 3);
+    // A rook moving to (7,6) attacks along row 7 to Blue's king and up column 6 to Yellow's king.
+    put(s.board, 12, 6, "R", 0);
+    const after = applyMove(s, { from: sqAt(12, 6), to: sqAt(7, 6) });
+    expect(after.scores[0]).toBe(5);
+    const q = emptyState(0);
+    put(q.board, 13, 3, "K", 0);
+    put(q.board, 7, 0, "K", 1);
+    put(q.board, 0, 6, "K", 2);
+    put(q.board, 6, 13, "K", 3);
+    put(q.board, 12, 6, "Q", 0);
+    expect(applyMove(q, { from: sqAt(12, 6), to: sqAt(7, 6) }).scores[0]).toBe(1);
   });
 });
 
@@ -273,7 +349,7 @@ describe("clocks", () => {
     s = timeout(s);
     s = timeout(s);
     s = timeout(s);
-    expect(s.result).toEqual({ kind: "win", winner: 3 });
+    expect(s.result).toEqual({ kind: "win", winner: 3, reason: "three players out" });
   });
 });
 

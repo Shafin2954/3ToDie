@@ -1,6 +1,6 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef } from "react";
-import { type Player, PLAYERS } from "../engine/board";
-import type { GameState } from "../engine/rules";
+import type { Player } from "../engine/board";
+import { type EndReason, type GameState, standings } from "../engine/rules";
 import { PLAYER_META, type Seat, seatName } from "../game/players";
 import { CloseIcon } from "./Icons";
 import { PieceIcon } from "./PieceIcon";
@@ -53,6 +53,13 @@ const REASON: Record<string, string> = {
   "timed out": "out of time",
 };
 
+const END_TEXT: Record<EndReason, string> = {
+  "three players out": "game ended when three players were out",
+  "fifty-move rule": "drawn by the fifty-move rule",
+  "insufficient material": "drawn — only kings left",
+  "win claimed": "win claimed with a 21-point lead",
+};
+
 const ORDINAL = ["1st", "2nd", "3rd", "4th"];
 
 export function GameOverDialog({
@@ -73,10 +80,10 @@ export function GameOverDialog({
   note?: string;
 }) {
   const result = state.result!;
-  // Survivors first (by score), then players in reverse order of elimination.
-  const survivors = PLAYERS.filter((p) => state.alive[p]).sort((a, b) => state.scores[b] - state.scores[a]);
-  const fallen = [...state.eliminations].reverse().map((e) => e.player);
-  const order: Player[] = [...survivors, ...fallen];
+  // Placings are by points; ties go to whoever survived longer.
+  const order: Player[] = standings(state);
+  const topScore = state.scores[order[0]];
+  const drawn = order.filter((p) => state.alive[p] && state.scores[p] === topScore);
   const winner = result.kind === "win" ? result.winner : null;
   const color = winner !== null ? PLAYER_META[winner].color : "var(--text-2)";
 
@@ -87,7 +94,7 @@ export function GameOverDialog({
           <PieceIcon type="K" player={winner} onDark />
         ) : (
           <div className="draw-kings">
-            {survivors.map((p) => (
+            {drawn.map((p) => (
               <PieceIcon key={p} type="K" player={p} onDark />
             ))}
           </div>
@@ -105,13 +112,13 @@ export function GameOverDialog({
       </h2>
       <p className="gameover-sub">
         {result.kind === "win"
-          ? `Last king standing after ${state.history.length} moves.`
-          : `Drawn by ${result.reason}.`}
+          ? `Most points · ${END_TEXT[result.reason]} after ${state.history.length} moves.`
+          : `Level on points · ${END_TEXT[result.reason]}.`}
       </p>
       <ol className="placings">
         {order.map((p, i) => {
           const elim = state.eliminations.find((e) => e.player === p);
-          const place = result.kind === "draw" && state.alive[p] ? "=" : ORDINAL[i];
+          const place = result.kind === "draw" && drawn.includes(p) ? "=" : ORDINAL[i];
           return (
             <li key={p} style={{ "--pc": PLAYER_META[p].color } as CSSProperties}>
               <span className="placing-rank">{place}</span>
@@ -182,14 +189,18 @@ export function RulesDialog({ onClose }: { onClose: () => void }) {
           <h3>Scoring</h3>
           <p>
             Pawn 1 · Knight 3 · Bishop 5 · Rook 5 · Queen 9 · promoted pieces 1. Checkmating or
-            capturing a king earns 20.
+            capturing a king earns 20; being stalemated earns the stalemated player 20. Checking two
+            kings with one move earns 5 (1 with a queen), three kings 20 (5 with a queen).
           </p>
         </section>
         <section>
           <h3>Winning</h3>
           <p>
-            The last king standing wins. Castling works on both sides as usual; there is no en
-            passant. Fifty moves each without a capture or pawn move is a draw.
+            <strong>Most points wins</strong> (chess.com Free-for-All rules). The game ends when three
+            players are out. With two left, a player 21+ points ahead can <strong>claim the win</strong>
+            (the other gets 20). Fifty moves each without a capture or pawn move, or only kings left,
+            ends the game and gives every remaining player 10. Ties go to whoever survived longer.
+            Castling works as usual; there is no en passant.
           </p>
         </section>
         <section>

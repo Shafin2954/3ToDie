@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { type Player, PLAYERS } from "../engine/board";
 import { chooseMove } from "../engine/bot";
-import { type GameState, type Move, isInCheck } from "../engine/rules";
+import { type GameState, type Move, canClaimWin, isInCheck } from "../engine/rules";
 import { PLAYER_META, isBot, seatName } from "../game/players";
 import { buzz, playSound } from "../game/sound";
 import { CRITICAL_MS, warnAtMs } from "../game/clock";
@@ -150,6 +150,10 @@ export function GameView(props: Props) {
     const seat = seats[state.turn];
     if (!isBot(seat) || (allBots && paused)) return;
     const timer = window.setTimeout(() => {
+      if (canClaimWin(state)) {
+        submit({ type: "claim" }, state);
+        return;
+      }
       const move = chooseMove(state, seat.kind === "hard" ? "hard" : "easy");
       if (move) submit({ type: "move", move, elapsed: elapsedNow() }, state);
     }, BOT_DELAY_MS);
@@ -283,6 +287,8 @@ export function GameView(props: Props) {
         }}
         selfClock={selfClock}
         canResign={humanTurn}
+        canClaim={humanTurn && canClaimWin(state)}
+        onClaim={() => submit({ type: "claim" }, state)}
         allBots={allBots && !!props.canPause}
         clocks={clocks}
         paused={paused}

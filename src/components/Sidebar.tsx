@@ -22,6 +22,9 @@ interface Props {
   };
   selfClock: SelfClockData | null;
   canResign: boolean;
+  /** The player on move here may end the game with a 21+ point lead. */
+  canClaim: boolean;
+  onClaim: () => void;
   allBots: boolean;
   paused: boolean;
   autoRotate: boolean;
@@ -57,10 +60,10 @@ function toRows(history: MoveRecord[]): Row[] {
 function headline(state: GameState, seats: Seat[], paused: boolean): { title: string; sub: string; color: string } {
   if (state.result?.kind === "win") {
     const w = state.result.winner;
-    return { title: `${seatName(seats, w)} wins`, sub: "Last king standing", color: PLAYER_META[w].color };
+    return { title: `${seatName(seats, w)} wins`, sub: `Most points · ${state.scores[w]}`, color: PLAYER_META[w].color };
   }
   if (state.result?.kind === "draw") {
-    return { title: "Draw", sub: `By ${state.result.reason}`, color: "var(--text-2)" };
+    return { title: "Draw", sub: "Level on points", color: "var(--text-2)" };
   }
   const p = state.turn;
   const check = isInCheck(state, p);
@@ -92,8 +95,13 @@ export function Sidebar(props: Props) {
     const el = listRef.current;
     if (!el) return;
     const active = el.querySelector<HTMLElement>(".moves-cell.is-shown");
-    if (review.reviewing && active) active.scrollIntoView({ block: "nearest" });
-    else el.scrollTop = el.scrollHeight;
+    // Scroll only the move list itself — scrollIntoView would also scroll the page,
+    // pulling the board out of view on phones.
+    if (review.reviewing && active) {
+      const top = active.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+      if (top < el.scrollTop) el.scrollTop = top;
+      else if (top + active.offsetHeight > el.scrollTop + el.clientHeight) el.scrollTop = top + active.offsetHeight - el.clientHeight;
+    } else el.scrollTop = el.scrollHeight;
   }, [rows.length, state.history.length, review.reviewing, review.shownPly, tab]);
 
   useEffect(() => {
@@ -238,6 +246,12 @@ export function Sidebar(props: Props) {
       </section>
 
       {props.extra}
+
+      {props.canClaim && !review.reviewing && (
+        <button type="button" className="btn btn-claim" onClick={props.onClaim}>
+          Claim win — you lead by 21+
+        </button>
+      )}
 
       <section className="controls">
         {props.allBots ? (

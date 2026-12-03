@@ -37,14 +37,16 @@ GitHub Pages is free for public repos; private repos need a paid GitHub plan.
 
 ## Rules summary
 
+Free-for-All rules as on chess.com: **the player with the most points wins.**
+
 | | |
 |---|---|
-| Elimination | If your turn arrives and you have no legal move you are out: checkmated if in check, otherwise stalemated. An exposed king can be captured. |
-| Grey pieces | Eliminated players' pieces stay as inert obstacles that can be captured for 0 points. |
-| Scoring | P 1 · N 3 · B 5 · R 5 · Q 9 · promoted piece 1 · checkmate or king capture 20. |
-| Clocks | Optional. A player whose clock hits zero is eliminated, like a resignation. |
-| Winning | Last king standing. |
-| Not included | En passant. |
+| Game end | When three players are out. With two left, a player 21+ points ahead can claim the win (the other gets 20). A fifty-move or kings-only draw ends the game and gives every remaining player 10. |
+| Elimination | No legal move on your turn: checkmated if in check, otherwise stalemated. An exposed king can be captured. Resigning or running out of time also knocks you out. |
+| Grey pieces | Eliminated players' pieces stay as inert obstacles, captured for 0 points. |
+| Scoring | P 1 · N 3 · B 5 · R 5 · Q 9 · promoted piece 1 · checkmate or king capture 20 · being stalemated 20 (to the stalemated player) · checking two kings 5 (1 with a queen), three kings 20 (5 with a queen). |
+| Ties | Broken by survival: whoever stayed in longer places higher. |
+| Differences from chess.com | No en passant; promotion offers a choice of piece (all promoted pieces score 1); a resigned king turns grey instead of wandering randomly. |
 
 ## Development
 

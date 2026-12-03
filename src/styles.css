@@ -507,7 +507,6 @@ button {
   width: calc(100% / 14);
   height: calc(100% / 14);
   transition: transform 220ms var(--ease);
-  will-change: transform;
 }
 
 .piece.no-anim {
@@ -2653,4 +2652,13 @@ button.moves-cell.is-shown {
     max-width: 720px;
     margin-top: -6px;
   }
+}
+
+.btn-claim,
+.btn-claim:hover:not(:disabled) {
+  width: 100%;
+  background: var(--gold);
+  border-color: transparent;
+  color: var(--gold-ink);
+  font-weight: 700;
 }
