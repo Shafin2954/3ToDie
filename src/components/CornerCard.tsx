@@ -4,16 +4,17 @@ import type { GameState } from "../engine/rules";
 import { PLAYER_META, type Seat, displayName, isBot } from "../game/players";
 import { LOW_TIME_MS, formatClock } from "../game/clock";
 import { PieceIcon } from "./PieceIcon";
+import { screenPos } from "../game/view";
 
 const pct = (n: number) => `${(n * 100) / SIZE}%`;
 
-/** Each player's card sits in the cut-out corner on their left-hand side (unrotated board space). */
-const CORNER: Record<Player, { top: string; left: string }> = {
-  0: { top: pct(11), left: pct(0) },
-  1: { top: pct(0), left: pct(0) },
-  2: { top: pct(0), left: pct(11) },
-  3: { top: pct(11), left: pct(11) },
-};
+/** Each player's card sits in the cut-out corner on their left-hand side; centre square in board space. */
+const CORNER_CENTRE: Record<Player, [number, number]> = { 0: [12, 1], 1: [1, 1], 2: [1, 12], 3: [12, 12] };
+
+function cornerStyle(p: Player, view: Player) {
+  const [r, c] = screenPos(CORNER_CENTRE[p][0], CORNER_CENTRE[p][1], view);
+  return { top: pct(r - 1), left: pct(c - 1) };
+}
 
 const REASON: Record<string, string> = {
   checkmate: "Checkmated",
@@ -31,9 +32,10 @@ interface Props {
   thinking: boolean;
   offline?: boolean;
   clock?: number | null;
+  view: Player;
 }
 
-export function CornerCard({ player, seat, state, inCheck, thinking, offline, clock }: Props) {
+export function CornerCard({ player, seat, state, inCheck, thinking, offline, clock, view }: Props) {
   const meta = PLAYER_META[player];
   const out = state.eliminations.find((e) => e.player === player);
   const winner = state.result?.kind === "win" && state.result.winner === player;
@@ -68,7 +70,7 @@ export function CornerCard({ player, seat, state, inCheck, thinking, offline, cl
     <div
       className={`corner${onMove ? " on-move" : ""}${out ? " is-out" : ""}${winner ? " is-winner" : ""}`}
       data-player={player}
-      style={{ ...CORNER[player], "--pc": meta.color, "--pc-ink": meta.text, "--pc-text": meta.textColor } as CSSProperties}
+      style={{ ...cornerStyle(player, view), "--pc": meta.color, "--pc-ink": meta.text, "--pc-text": meta.textColor } as CSSProperties}
     >
       <div className="corner-inner">
         <div className="corner-avatar">

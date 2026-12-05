@@ -10,6 +10,7 @@ import {
 } from "../engine/rules";
 import { PLAYER_META, type Seat } from "../game/players";
 import { CornerCard } from "./CornerCard";
+import { screenPos } from "../game/view";
 import { PieceIcon } from "./PieceIcon";
 
 interface Props {
@@ -39,15 +40,11 @@ interface Drag {
 
 const FILES = "abcdefghijklmn";
 
-/** Keeps the rotation angle continuous so the board always turns the short way. */
-function useContinuousAngle(target: number) {
-  const prev = useRef(target);
-  let a = target;
-  while (a - prev.current > 180) a -= 360;
-  while (a - prev.current < -180) a += 360;
-  prev.current = a;
-  return a;
-}
+/** Screen positions of the cross's outer corners, which get rounded. */
+const ROUNDED: Record<string, string> = {
+  "0,3": "rtl", "0,10": "rtr", "3,0": "rtl arm", "3,13": "rtr arm",
+  "10,0": "rbl arm", "10,13": "rbr arm", "13,3": "rbl", "13,10": "rbr",
+};
 
 function squareFromPoint(x: number, y: number): number | null {
   const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-sq]");
@@ -57,7 +54,6 @@ function squareFromPoint(x: number, y: number): number | null {
 }
 
 export function Board({ state, seats, view, interactive, thinking, offline, clocks, onMove }: Props) {
-  const angle = useContinuousAngle(-90 * view);
 
   // Selection belongs to a specific position, so it clears itself whenever the position changes.
   const [sel, setSel] = useState<{ state: GameState; sq: number } | null>(null);
@@ -200,14 +196,13 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
     if (move) onMove(move);
   }
 
-  const boardStyle = { "--angle": `${angle}deg` } as CSSProperties;
   const turnColor = PLAYER_META[state.turn].color;
 
   return (
     <div className="board-wrap" style={{ "--turn": turnColor } as CSSProperties}>
       <div
         className={`board${interactive ? " is-interactive" : ""}${activeDrag?.moved ? " is-dragging" : ""}`}
-        style={boardStyle}
+        data-view={view}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={(e) => endDrag(e, false)}
@@ -222,9 +217,10 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
       >
         <div className="squares">
           {Array.from({ length: SQUARES }, (_, sq) => {
-            if (!VALID[sq]) return <div key={sq} className="void" />;
+            if (!VALID[sq]) return null;
             const r = rowOf(sq);
             const c = colOf(sq);
+            const [sr, scol] = screenPos(r, c, view);
             const light = (r + c) % 2 === 0;
             const isLast = state.lastMove && (state.lastMove.from === sq || state.lastMove.to === sq);
             const target = targets.has(sq);
@@ -240,7 +236,9 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
                   light ? "light" : "dark",
                   ownPiece(sq) && interactive ? "own" : "",
                   target ? "target" : "",
+                  ROUNDED[`${sr},${scol}`] ?? "",
                 ].join(" ")}
+                style={{ gridRow: sr + 1, gridColumn: scol + 1 }}
               >
                 {isLast && (
                   <span className="sq-last" />
@@ -264,11 +262,13 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
             const dead = !state.alive[pc.owner];
             const dragging = activeDrag?.moved && activeDrag.from === sq;
             const noAnim = instant && instant.id === pc.id && instant.ply === state.history.length;
+            const [sr, scol] = screenPos(rowOf(sq), colOf(sq), view);
             return (
               <div
                 key={pc.id}
                 className={`piece${dead ? " dead" : ""}${dragging ? " lifted" : ""}${noAnim ? " no-anim" : ""}`}
-                style={{ transform: `translate(${colOf(sq) * 100}%, ${rowOf(sq) * 100}%)` }}
+                data-piece-sq={sq}
+                style={{ transform: `translate(${scol * 100}%, ${sr * 100}%)` }}
               >
                 <div className="piece-inner">
                   <PieceIcon type={pc.type} player={pc.owner} dead={dead} />
@@ -288,6 +288,7 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
             thinking={thinking && state.turn === p && !state.result}
             offline={!!offline?.[p]}
             clock={clocks ? clocks[p] : null}
+            view={view}
           />
         ))}
       </div>
