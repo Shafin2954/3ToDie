@@ -344,7 +344,9 @@ export function ConnectionBanner({ view, onRetry, onLeave }: { view: NetView; on
     return (
       <div className="net-banner">
         <span className="spinner" aria-hidden="true" />
-        {view.role === "host" ? "Opening your room…" : `Connecting to room ${view.code}…`}
+        {view.role === "host"
+          ? "Opening your room…"
+          : `Connecting to room ${view.code}…${(view.joinAttempt ?? 1) > 1 ? ` (attempt ${view.joinAttempt} of 3)` : ""}`}
       </div>
     );
   }
@@ -359,7 +361,7 @@ export function ConnectionBanner({ view, onRetry, onLeave }: { view: NetView; on
   return (
     <div className="net-banner bad" role="alert">
       <span>{view.error ?? "Disconnected."}</span>
-      {onRetry && view.status === "lost" && (
+      {onRetry && (view.status === "lost" || view.status === "error") && (
         <button type="button" className="btn btn-sm" onClick={onRetry}>
           Try again
         </button>

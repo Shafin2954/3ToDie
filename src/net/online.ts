@@ -68,6 +68,8 @@ export interface NetView {
   gameId: number;
   /** The clock setting chosen in the lobby. */
   timeControl: TimeControl | null;
+  /** Client only: which attempt the first join is on (1-based). */
+  joinAttempt?: number;
 }
 
 const ID_PREFIX = "3todie-v1-";
@@ -113,9 +115,33 @@ export function myClientId(): string {
 
 export const cleanName = (name: string) => name.replace(/\s+/g, " ").trim().slice(0, 16);
 
+/**
+ * ICE servers. STUN lets most phones find a direct route; when that fails (common on
+ * mobile data behind carrier NAT) a TURN relay carries the game. PeerJS's own free relay
+ * is kept, plus extra STUN servers, plus an optional relay configured at build time:
+ *   VITE_TURN_URLS="turn:host:80,turns:host:443?transport=tcp"
+ *   VITE_TURN_USERNAME=…  VITE_TURN_CREDENTIAL=…
+ * (TURN credentials for a browser app are always visible to its users; use ones meant for that.)
+ */
+function iceServers(): RTCIceServer[] {
+  const env = import.meta.env;
+  const servers: RTCIceServer[] = [
+    { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun.cloudflare.com:3478"] },
+    { urls: ["turn:eu-0.turn.peerjs.com:3478", "turn:us-0.turn.peerjs.com:3478"], username: "peerjs", credential: "peerjsp" },
+  ];
+  if (env.VITE_TURN_URLS) {
+    servers.push({
+      urls: String(env.VITE_TURN_URLS).split(",").map((u: string) => u.trim()).filter(Boolean),
+      username: env.VITE_TURN_USERNAME,
+      credential: env.VITE_TURN_CREDENTIAL,
+    });
+  }
+  return servers;
+}
+
 function peerOptions(): PeerOptions {
   const env = import.meta.env;
-  const opts: PeerOptions = { debug: 0 };
+  const opts: PeerOptions = { debug: 0, config: { iceServers: iceServers() } };
   if (env.VITE_PEER_HOST) {
     opts.host = env.VITE_PEER_HOST;
     opts.port = Number(env.VITE_PEER_PORT || 443);
@@ -149,6 +175,13 @@ const perform = performOn;
 
 /** Grace for network lag when a move arrives just after the mover's clock hit zero. */
 const LAG_GRACE_MS = 1000;
+
+/** First-join attempts before giving up with an error. */
+const JOIN_ATTEMPTS = 3;
+/** How long to wait for the matchmaking service, then for the link to the host. */
+const BROKER_TIMEOUT_MS = 15000;
+const LINK_TIMEOUT_MS = 15000;
+
 
 /** Fires `onDead` when the underlying WebRTC link reports it has failed or closed. */
 function watchLink(conn: DataConnection, onDead: () => void) {
@@ -293,11 +326,21 @@ export class HostRoom extends Room {
     }
   }
 
+  private openTimer = 0;
+
   private open() {
     if (this.disposed) return;
     const peer = new Peer(ID_PREFIX + this.view.code.toLowerCase(), peerOptions());
     this.peer = peer;
+    window.clearTimeout(this.openTimer);
+    // Never sit on "Opening your room…" forever if the matchmaking service can't be reached.
+    this.openTimer = window.setTimeout(() => {
+      if (this.peer === peer && !peer.open && !this.disposed && this.view.status !== "online") {
+        this.set({ status: "error", error: "Couldn't reach the matchmaking service. Check your connection and try again." });
+      }
+    }, BROKER_TIMEOUT_MS);
     peer.on("open", () => {
+      window.clearTimeout(this.openTimer);
       this.idRetries = 0;
       this.set({ status: "online", error: null });
       this.persist();
@@ -534,8 +577,17 @@ export class HostRoom extends Room {
     this.dispose();
   }
 
+  /** Try registering the room again after the matchmaking service couldn't be reached. */
+  retry() {
+    if (this.disposed) return;
+    this.set({ status: "connecting", error: null });
+    this.peer?.destroy();
+    this.open();
+  }
+
   dispose() {
     this.disposed = true;
+    window.clearTimeout(this.openTimer);
     window.clearInterval(this.heartbeat);
     // Give the "closed" message a moment to flush before tearing down.
     const peer = this.peer;
@@ -581,6 +633,8 @@ export class HostRoom extends Room {
 
 export class ClientRoom extends Room {
   private conn: DataConnection | null = null;
+  private joinAttempt = 1;
+  private brokerTimer = 0;
   private name: string;
   private retries = 0;
   private everConnected = false;
@@ -609,7 +663,18 @@ export class ClientRoom extends Room {
     if (this.disposed) return;
     const peer = new Peer(peerOptions());
     this.peer = peer;
-    peer.on("open", () => this.connect());
+    window.clearTimeout(this.brokerTimer);
+    if (!this.everConnected) {
+      this.brokerTimer = window.setTimeout(() => {
+        if (this.peer === peer && !peer.open && !this.disposed) {
+          this.failJoin("Couldn't reach the matchmaking service. Check your connection and try again.");
+        }
+      }, BROKER_TIMEOUT_MS);
+    }
+    peer.on("open", () => {
+      window.clearTimeout(this.brokerTimer);
+      this.connect();
+    });
     peer.on("disconnected", () => {
       if (!this.disposed && !peer.destroyed) {
         window.setTimeout(() => {
@@ -618,14 +683,15 @@ export class ClientRoom extends Room {
       }
     });
     peer.on("error", (err) => {
+      if (this.peer !== peer) return; // a discarded attempt
       const type = (err as { type?: string }).type ?? "";
       if (type === "peer-unavailable") {
-        if (!this.everConnected) this.set({ status: "error", error: describePeerError(type) });
+        if (!this.everConnected) this.failJoin(describePeerError(type));
         else this.scheduleRetry();
         return;
       }
       if (!this.everConnected) {
-        this.set({ status: "error", error: describePeerError(type) });
+        this.failJoin(describePeerError(type));
       } else if (peer.destroyed) {
         this.scheduleRetry(true);
       }
@@ -637,13 +703,15 @@ export class ClientRoom extends Room {
     const conn = this.peer.connect(ID_PREFIX + this.view.code.toLowerCase(), { reliable: true });
     this.conn = conn;
     // A direct link can fail silently (e.g. strict firewalls), so don't wait forever.
+    const LINK_FAIL =
+      "Couldn't connect to the host. Mobile data or a strict Wi-Fi/VPN can block game connections — try again, or switch networks.";
     const timeout = window.setTimeout(() => {
       if (this.conn !== conn || conn.open || this.disposed) return;
       this.conn = null;
       conn.close();
       if (this.everConnected) this.scheduleRetry(true);
-      else this.set({ status: "error", error: "Couldn't open a direct connection to the host. A strict firewall or VPN may be blocking it." });
-    }, 20000);
+      else this.failJoin(LINK_FAIL);
+    }, LINK_TIMEOUT_MS);
     conn.on("open", () => {
       window.clearTimeout(timeout);
       if (this.conn !== conn) return;
@@ -660,8 +728,12 @@ export class ClientRoom extends Room {
     });
     const lost = () => {
       if (this.conn !== conn || this.disposed) return;
+      window.clearTimeout(timeout);
       this.conn = null;
+      // A link that fails before it ever opened used to be dropped silently, leaving
+      // "Connecting…" on screen forever. Now it retries, then reports the failure.
       if (this.everConnected) this.scheduleRetry();
+      else this.failJoin(LINK_FAIL);
     };
     conn.on("close", lost);
     conn.on("error", lost);
@@ -670,6 +742,31 @@ export class ClientRoom extends Room {
       conn.close();
       lost();
     });
+  }
+
+  /** A first-join attempt failed: try again with a fresh connection, or give up clearly. */
+  private failJoin(message: string) {
+    if (this.disposed || this.everConnected || this.closedByHost) return;
+    window.clearTimeout(this.brokerTimer);
+    window.clearTimeout(this.retryTimer);
+    this.retryTimer = 0;
+    const conn = this.conn;
+    this.conn = null;
+    conn?.close();
+    // "No room with that code" won't fix itself by retrying.
+    const final = this.joinAttempt >= JOIN_ATTEMPTS || message === describePeerError("peer-unavailable");
+    if (final) {
+      this.peer?.destroy();
+      this.set({ status: "error", error: message, joinAttempt: this.joinAttempt });
+      return;
+    }
+    this.joinAttempt++;
+    this.set({ status: "connecting", error: null, joinAttempt: this.joinAttempt });
+    this.retryTimer = window.setTimeout(() => {
+      this.retryTimer = 0;
+      this.peer?.destroy();
+      this.openPeer();
+    }, 1200);
   }
 
   private scheduleRetry(newPeer = false) {
@@ -697,7 +794,14 @@ export class ClientRoom extends Room {
   retry() {
     this.retries = 0;
     this.closedByHost = false;
-    this.everConnected = true;
+    if (!this.everConnected) {
+      // Never got in: start the join over.
+      this.joinAttempt = 1;
+      this.set({ status: "connecting", error: null, joinAttempt: 1 });
+      this.peer?.destroy();
+      this.openPeer();
+      return;
+    }
     this.set({ status: "reconnecting", error: null });
     this.scheduleRetry(true);
   }
@@ -812,6 +916,7 @@ export class ClientRoom extends Room {
     this.send({ t: "bye" });
     this.disposed = true;
     window.clearTimeout(this.retryTimer);
+    window.clearTimeout(this.brokerTimer);
     window.clearInterval(this.watchdog);
     window.removeEventListener("pagehide", this.onPageHide);
     const peer = this.peer;

@@ -177,7 +177,7 @@ export default function App() {
       />
     );
   } else if (screen === "online" && room && view) {
-    const banner = <ConnectionBanner view={view} onLeave={leaveRoom} onRetry={room instanceof ClientRoom ? () => room.retry() : undefined} />;
+    const banner = <ConnectionBanner view={view} onLeave={leaveRoom} onRetry={() => room.retry()} />;
     if (onlineSession) {
       const connected = new Set(view.members.filter((m) => m.connected).map((m) => m.id));
       const offline = onlineSession.seats.map((s) => s.kind === "human" && !!s.owner && !connected.has(s.owner));
