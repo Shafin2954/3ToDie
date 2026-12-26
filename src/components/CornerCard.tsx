@@ -52,7 +52,7 @@ export function CornerCard({ player, seat, state, inCheck, thinking, offline, cl
   } else if (state.result) {
     status = "Draw";
   } else if (offline) {
-    status = "Disconnected";
+    status = "Away · bot covers";
     tone = "out";
   } else if (inCheck) {
     status = onMove ? "In check!" : "In check";

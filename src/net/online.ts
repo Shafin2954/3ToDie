@@ -1,4 +1,5 @@
 import { type Player, PLAYERS } from "../engine/board";
+import { chooseMove } from "../engine/bot";
 import type { Castle, PromotionType, TimeControl } from "../engine/rules";
 import { BOT_NAMES, PLAYER_META, type Seat } from "../game/players";
 import { type Action, type Session, buildSession, current, performOn, startSession, validTimeControl } from "../game/store";
@@ -19,6 +20,11 @@ import { clearTimer, setTicker } from "./timers";
  *    that is behind asks for a full snapshot.
  *  - Guests repeat each request until the host acknowledges it; the host ignores repeats.
  *  - Guests keep knocking until the host answers, however long the host is away.
+ *
+ * If the host disappears mid-game, another player's browser takes over as referee: everyone
+ * already has the whole game. Each takeover raises the `term`; where two browsers both think
+ * they are host, the higher term wins and the other becomes a guest, keeping its seat.
+ * While a player is away a bot moves for them.
  */
 
 export type SlotKind = "open" | "player" | "easy" | "hard";
@@ -64,9 +70,11 @@ type ClientMsg =
 
 /** `epoch` identifies one run of the host's page; `rev` counts changes within it. */
 type HostMsg =
-  | { t: "snap"; epoch: number; rev: number; snap: Snapshot }
-  | { t: "act"; epoch: number; rev: number; gameId: number; index: number; action: WireAction }
-  | { t: "beat"; epoch: number; rev: number }
+  | { t: "snap"; term: number; epoch: number; rev: number; snap: Snapshot }
+  | { t: "act"; term: number; epoch: number; rev: number; gameId: number; index: number; action: WireAction }
+  | { t: "beat"; term: number; epoch: number; rev: number }
+  /** The host's page is going away; `now`: on purpose, so don't wait for a reload. */
+  | { t: "handoff"; now: boolean }
   | { t: "ack"; rid: string; ok: boolean }
   | { t: "closed" }
   | { t: "full" };
@@ -95,6 +103,8 @@ export interface NetView {
   timeControl: TimeControl | null;
   /** When the current turn began, by this device's clock. */
   turnStart: number;
+  /** Host only: false while checking that nobody took over; the game is held meanwhile. */
+  settled: boolean;
 }
 
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -117,6 +127,16 @@ export const TIMING = {
   resend: 1500,
   /** Unanswered knocking before we tell the guest the host seems to be away. */
   hostAway: 9000,
+  /** After losing the host mid-game: how long before the first player in line takes over. */
+  takeover: 20_000,
+  /** The same if the host's page announced it was closing (it may just be reloading). */
+  takeoverClosed: 6000,
+  /** Extra wait per place in line. */
+  takeoverStep: 4000,
+  /** How long a returning host listens for a successor before carrying on. */
+  settle: 2500,
+  /** How long a player may be gone before a bot moves for them. */
+  botCover: 12_000,
 };
 
 /** Grace for network lag when a move arrives just after the mover's clock hit zero. */
@@ -152,6 +172,10 @@ export function codeFromHash(hash = window.location.hash): string | null {
 
 export const cleanName = (name: string) => name.replace(/\s+/g, " ").trim().slice(0, 16);
 
+/** Whether a claim to be host beats another: later term first, then a fixed tie-break. */
+const outranks = (term: number, id: string, otherTerm: number, otherId: string) =>
+  term > otherTerm || (term === otherTerm && id < otherId);
+
 /** A per-tab identity, so a reload keeps your seat but two tabs are two players. */
 function guestIdentity(): Identity {
   try {
@@ -161,12 +185,16 @@ function guestIdentity(): Identity {
     /* no storage, or a damaged value: start afresh */
   }
   const me = createIdentity();
+  keepIdentity(me);
+  return me;
+}
+
+function keepIdentity(me: Identity) {
   try {
     window.sessionStorage.setItem(IDENTITY_KEY, me.secret);
   } catch {
     /* a reload will count as a new player */
   }
-  return me;
 }
 
 // ─── Actions on the wire ─────────────────────────────────────────────────────
@@ -207,6 +235,8 @@ abstract class Room {
   protected mesh!: Mesh;
   protected me: Identity;
   protected disposed = false;
+  /** Called when this browser's role changes and another room object carries on. */
+  onReplace: ((next: AnyRoom) => void) | null = null;
   view: NetView;
 
   constructor(role: "host" | "client", code: string, me: Identity) {
@@ -225,6 +255,7 @@ abstract class Room {
       gameId: 0,
       timeControl: null,
       turnStart: Date.now(),
+      settled: true,
     };
   }
 
@@ -309,6 +340,7 @@ abstract class Room {
 // ─── Host ────────────────────────────────────────────────────────────────────
 
 interface SavedHost {
+  term?: number;
   code: string;
   secret: string;
   name: string;
@@ -355,14 +387,43 @@ export class HostRoom extends Room {
   private answered = new Map<string, boolean>();
   private lastBeat = 0;
   private lastTick = Date.now();
+  private term: number;
+  private settleAt = Infinity;
 
-  constructor(name: string, opts: { code?: string; resume?: SavedHost; release?: () => void } = {}) {
-    const { resume } = opts;
-    super("host", resume?.code ?? opts.code ?? randomCode(), createIdentity(resume?.secret));
+  constructor(
+    name: string,
+    opts: {
+      code?: string;
+      resume?: SavedHost;
+      release?: () => void;
+      /** Continue a game whose host is gone. */
+      takeover?: { me: Identity; view: NetView; term: number; oldHost: string; goneSince: number };
+    } = {},
+  ) {
+    const { resume, takeover } = opts;
+    super("host", takeover?.view.code ?? resume?.code ?? opts.code ?? randomCode(), takeover?.me ?? createIdentity(resume?.secret));
+    this.term = takeover?.term ?? resume?.term ?? 1;
     this.name = cleanName(name) || "Host";
     this.release = opts.release ?? (() => {});
     const myId = this.me.id;
-    if (resume) {
+    const now = Date.now();
+    if (takeover) {
+      this.view = {
+        ...takeover.view,
+        role: "host",
+        status: "connecting",
+        stage: "network",
+        members: takeover.view.members.map((m) => ({
+          ...m,
+          host: m.id === myId,
+          connected: m.id === myId || (m.connected && m.id !== takeover.oldHost),
+        })),
+      };
+      for (const m of this.view.members) {
+        if (m.connected) this.lastSeen.set(m.id, now);
+        else this.goneSince.set(m.id, m.id === takeover.oldHost ? takeover.goneSince : 0);
+      }
+    } else if (resume) {
       const snap = resume.snap;
       let session: Session | null = null;
       try {
@@ -378,7 +439,10 @@ export class HostRoom extends Room {
         timeControl: validTimeControl(snap.timeControl),
         session,
         members: snap.members.map((m) => (m.id === myId ? { ...m, name: this.name, connected: true } : { ...m, connected: false })),
+        // Someone may have taken over while this page was closed.
+        settled: false,
       };
+      for (const m of this.view.members) this.goneSince.set(m.id, now);
     } else {
       this.view = {
         ...this.view,
@@ -394,14 +458,23 @@ export class HostRoom extends Room {
     if (this.mesh.ready()) {
       const wasDown = this.view.status !== "online";
       this.set({ status: "online" });
+      if (wasDown && !this.view.settled) this.settleAt = Date.now() + TIMING.settle;
       // Announce ourselves on every relay as it comes up: a guest may only be on that one.
       if (wasDown || Date.now() - this.lastBeat > 300) this.beat(true);
     } else if (this.view.status === "online") {
-      this.set({ status: "reconnecting", stage: "network" });
+      // Offline we can't tell whether the others went on without us, so hold the game.
+      this.settleAt = Infinity;
+      this.set({ status: "reconnecting", stage: "network", settled: false });
     }
   }
 
+  protected override onHide = () => {
+    if (this.view.phase === "game") this.toAll({ t: "handoff", now: false });
+  };
+
   protected onWake() {
+    this.settleAt = this.mesh.ready() ? Date.now() + TIMING.settle : Infinity;
+    this.set({ settled: false });
     // Give everyone a fresh chance to answer before calling them gone.
     for (const id of this.lastSeen.keys()) this.lastSeen.set(id, Date.now());
     this.beat(true);
@@ -413,7 +486,33 @@ export class HostRoom extends Room {
   private beat(announce = false) {
     this.lastBeat = Date.now();
     const ids = announce ? ["anyone"] : this.guests();
-    if (ids.length) this.mesh.broadcast(ids, { t: "beat", epoch: this.epoch, rev: this.rev } satisfies HostMsg);
+    if (ids.length) this.mesh.broadcast(ids, this.beatMsg());
+  }
+
+  private beatMsg = (): HostMsg => ({ t: "beat", term: this.term, epoch: this.epoch, rev: this.rev });
+
+  /** Another browser is the rightful host now: carry on as its guest, in the same seat. */
+  private stepDown(host: string, term: number) {
+    const { onReplace } = this;
+    if (!onReplace) return;
+    remove(HOST_KEY);
+    keepIdentity(this.me);
+    this.dispose();
+    this.release();
+    onReplace(new ClientRoom(this.view.code, this.name, { me: this.me, view: this.view, host, term }));
+  }
+
+  /** A bot moves for a player who has been gone for a while, until they return. */
+  private coverAbsent(now: number) {
+    const { session, phase, settled, turnStart } = this.view;
+    if (phase !== "game" || !session || !settled || now - turnStart < 1500) return;
+    const state = current(session);
+    const owner = session.seats[state.turn].owner;
+    if (state.result || !owner || owner === this.me.id) return;
+    if (this.view.members.some((m) => m.id === owner && m.connected)) return;
+    if (now - (this.goneSince.get(owner) ?? 0) < TIMING.botCover) return;
+    const move = chooseMove(state, "easy");
+    if (move) this.apply({ type: "move", move }, session.actions.length, owner);
   }
 
   protected tick() {
@@ -421,7 +520,12 @@ export class HostRoom extends Room {
     // If this page itself was asleep, the silence was ours, not theirs.
     if (now - this.lastTick > 6000) this.onWake();
     this.lastTick = now;
+    if (now >= this.settleAt) {
+      this.settleAt = Infinity;
+      this.set({ settled: true });
+    }
     if (now - this.lastBeat >= TIMING.beat) this.beat();
+    this.coverAbsent(now);
     for (const m of this.view.members) {
       if (m.id === this.me.id) continue;
       if (m.connected && now - (this.lastSeen.get(m.id) ?? 0) > TIMING.gone) this.markGone(m.id);
@@ -433,8 +537,9 @@ export class HostRoom extends Room {
     }
   }
 
-  private markGone(id: string) {
-    this.goneSince.set(id, Date.now());
+  /** `since` 0: they left on purpose, so a bot can cover at once. */
+  private markGone(id: string, since = Date.now()) {
+    this.goneSince.set(id, since);
     this.mesh.dropDirect(id);
     this.update({ members: this.view.members.map((m) => (m.id === id ? { ...m, connected: false } : m)) });
   }
@@ -450,20 +555,29 @@ export class HostRoom extends Room {
   }
 
   protected receive(from: string, raw: { t: string }) {
-    const msg = raw as ClientMsg;
     const member = this.view.members.find((m) => m.id === from);
+    if ("term" in raw) {
+      const rival = raw as Extract<HostMsg, { term: number }>;
+      if (!member || typeof rival.term !== "number") return;
+      if (outranks(rival.term, from, this.term, this.me.id)) this.stepDown(from, rival.term);
+      else this.mesh.send(from, this.beatMsg(), true);
+      return;
+    }
+    const msg = raw as ClientMsg;
     if (msg.t === "hello") return this.welcome(from, cleanName(String(msg.name ?? "")) || "Guest", member);
     if (!member) return;
     if (msg.t === "bye") {
       // Mid-game they keep their seat, in case they come back.
       if (this.view.phase === "lobby") this.removeMember(from);
-      else this.markGone(from);
+      else this.markGone(from, 0);
       return;
     }
     if (msg.t === "away") return this.markGone(from);
+    if (msg.t !== "beat" && msg.t !== "req") return;
     this.lastSeen.set(from, Date.now());
     if (!member.connected) this.update({ members: this.view.members.map((m) => (m.id === from ? { ...m, connected: true } : m)) });
-    if (msg.t === "req") {
+    // Unanswered requests are repeated, so they can wait until we know we're still host.
+    if (msg.t === "req" && this.view.settled) {
       let ok = this.answered.get(msg.rid);
       if (ok === undefined) {
         ok = this.handle(from, msg.req);
@@ -526,7 +640,7 @@ export class HostRoom extends Room {
   /** Validates and applies an action on behalf of `by`; broadcasts it on success. */
   private apply(action: Action, index: number, by: string): boolean {
     const session = this.view.session;
-    if (this.view.phase !== "game" || !session || index !== session.actions.length) return false;
+    if (this.view.phase !== "game" || !this.view.settled || !session || index !== session.actions.length) return false;
     const state = current(session);
     if (state.result) return false;
     const seat = session.seats[state.turn];
@@ -554,7 +668,7 @@ export class HostRoom extends Room {
     }
     this.set({ session: next, turnStart: Date.now() });
     this.rev++;
-    this.toAll({ t: "act", epoch: this.epoch, rev: this.rev, gameId: this.view.gameId, index, action: encodeAction(act) });
+    this.toAll({ t: "act", term: this.term, epoch: this.epoch, rev: this.rev, gameId: this.view.gameId, index, action: encodeAction(act) });
     this.persist();
     return true;
   }
@@ -614,16 +728,9 @@ export class HostRoom extends Room {
     });
   }
 
-  /** Hands a seat whose player has left over to a bot, mid-game. */
-  botify(p: Player) {
-    const session = this.view.session;
-    if (!session) return;
-    const seats = session.seats.map((s, i) => (i === p ? { name: `${s.name} (bot)`.slice(0, 22), kind: "easy" as const } : s));
-    this.update({ session: { ...session, seats } });
-  }
-
+  /** Mid-game the others play on without us; a lobby closes. */
   leave() {
-    this.toAll({ t: "closed" });
+    this.toAll(this.view.phase === "game" ? { t: "handoff", now: true } : { t: "closed" });
     remove(HOST_KEY);
     this.dispose();
     this.release();
@@ -643,7 +750,7 @@ export class HostRoom extends Room {
     };
   }
 
-  private snapMsg = (): HostMsg => ({ t: "snap", epoch: this.epoch, rev: this.rev, snap: this.snapshot() });
+  private snapMsg = (): HostMsg => ({ t: "snap", term: this.term, epoch: this.epoch, rev: this.rev, snap: this.snapshot() });
 
   private update(patch: Partial<NetView>) {
     this.set(patch);
@@ -663,7 +770,7 @@ export class HostRoom extends Room {
 
   private persist() {
     if (this.disposed) return;
-    save(HOST_KEY, { code: this.view.code, secret: this.me.secret, name: this.name, snap: this.snapshot() } satisfies SavedHost);
+    save(HOST_KEY, { term: this.term, code: this.view.code, secret: this.me.secret, name: this.name, snap: this.snapshot() } satisfies SavedHost);
   }
 }
 
@@ -689,10 +796,23 @@ export class ClientRoom extends Room {
   private pending: Pending[] = [];
   private directTries = 0;
   private lastDirect = 0;
+  private term = 0;
+  private lastTick = Date.now();
+  /** Since when we could have heard the host, had they been there. */
+  private listeningSince = Date.now();
+  /** Set when the host said they're going. */
+  private handoff: { at: number; now: boolean } | null = null;
 
-  constructor(code: string, name: string) {
-    super("client", code, guestIdentity());
+  constructor(code: string, name: string, was?: { me: Identity; view: NetView; host: string; term: number }) {
+    super("client", code, was?.me ?? guestIdentity());
     this.name = cleanName(name) || "Guest";
+    if (was) {
+      // We were the host until someone took over.
+      this.view = { ...was.view, role: "client", status: "reconnecting", stage: "network", settled: true };
+      this.hostId = was.host;
+      this.term = was.term;
+      this.lastHeard = Date.now();
+    }
     this.connect();
   }
 
@@ -715,19 +835,25 @@ export class ClientRoom extends Room {
   }
 
   protected onWake() {
+    this.listeningSince = Date.now();
     if (this.view.status !== "closed") this.hello();
   }
 
   private hello() {
     this.lastHello = Date.now();
     const msg: ClientMsg = { t: "hello", name: this.name };
-    if (this.hostId) this.mesh.send(this.hostId, msg, true);
+    // When out of touch, ask the whole room: the host may have changed meanwhile.
+    if (this.hostId && this.view.status === "online") this.mesh.send(this.hostId, msg, true);
     else this.mesh.broadcast(["host"], msg);
   }
 
   protected tick() {
     if (this.view.status === "closed") return;
     const now = Date.now();
+    // If this page was asleep or offline, the silence says nothing about the host.
+    if (now - this.lastTick > 6000 || !this.mesh.ready()) this.listeningSince = now;
+    this.lastTick = now;
+    if (this.shouldTakeOver(now)) return this.takeOver();
     if (this.view.status !== "online") {
       if (this.mesh.ready()) {
         if (now - this.lastHello >= TIMING.knock) this.hello();
@@ -763,6 +889,38 @@ export class ClientRoom extends Room {
     }
   }
 
+  /** Players still in the game are first in line, then everyone else who is here. */
+  private placeInLine(): number {
+    const { members, session } = this.view;
+    const playing = (id: string) =>
+      !!session?.seats.some((s, p) => s.owner === id && current(session).alive[p as Player]);
+    const line = members.filter((m) => m.id !== this.hostId && (m.connected || m.id === this.me.id));
+    line.sort((a, b) => Number(playing(b.id)) - Number(playing(a.id)));
+    return line.findIndex((m) => m.id === this.me.id);
+  }
+
+  private shouldTakeOver(now: number): boolean {
+    if (this.view.phase !== "game" || !this.view.session || !this.hostId || !this.onReplace || !this.mesh.ready()) return false;
+    const place = this.placeInLine();
+    if (place < 0) return false;
+    const from = this.handoff
+      ? this.handoff.at + (this.handoff.now ? 0 : TIMING.takeoverClosed)
+      : Math.max(this.lastHeard, this.listeningSince) + TIMING.takeover;
+    return now >= from + place * TIMING.takeoverStep;
+  }
+
+  private takeOver() {
+    const { onReplace, hostId } = this;
+    const view = {
+      ...this.view,
+      // Nobody could move while the host was gone, so that time is given back.
+      turnStart: this.view.turnStart + (Date.now() - Math.max(this.lastHeard, this.view.turnStart)),
+    };
+    this.dispose();
+    const goneSince = this.handoff ? (this.handoff.now ? 0 : this.handoff.at) : this.lastHeard;
+    onReplace!(new HostRoom(this.name, { takeover: { me: this.me, view, term: this.term + 1, oldHost: hostId!, goneSince } }));
+  }
+
   protected receive(from: string, raw: { t: string }) {
     const msg = raw as HostMsg;
     if (this.view.status === "closed") return;
@@ -773,8 +931,21 @@ export class ClientRoom extends Room {
       if (msg.t !== "snap" || !msg.snap?.members?.some((m) => m.host && m.id === from)) return;
       this.hostId = from;
     }
-    if (from !== this.hostId) return;
+    if (from !== this.hostId) {
+      if ((msg.t !== "snap" && msg.t !== "beat") || !this.view.members.some((m) => m.id === from)) return;
+      // Someone took over. Only believe it if our own host has gone quiet.
+      if (!outranks(msg.term, from, this.term, this.hostId)) return;
+      if (!this.handoff && Date.now() - this.lastHeard < 6000 && this.view.status === "online") return;
+      this.mesh.dropDirect(this.hostId);
+      this.hostId = from;
+      this.epoch = this.rev = 0;
+      this.directTries = 0;
+    }
     this.lastHeard = Date.now();
+    if ("term" in msg) {
+      this.term = msg.term;
+      this.handoff = null;
+    }
 
     switch (msg.t) {
       case "snap":
@@ -800,6 +971,9 @@ export class ClientRoom extends Room {
         if (p && !msg.ok) this.hello();
         return;
       }
+      case "handoff":
+        this.handoff = { at: Date.now(), now: msg.now };
+        return;
       case "closed":
         this.end("The host closed the room.");
     }

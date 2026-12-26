@@ -100,7 +100,8 @@ export default function App() {
   useWakeLock(screen === "online");
 
   // ── Online rooms ─────────────────────────────────────────────────────────
-  const openRoom = useCallback((r: AnyRoom) => {
+  const openRoom = useCallback(function open(r: AnyRoom) {
+    r.onReplace = open;
     setRoom(r);
     setScreen("online");
     setHash(r.view.code);
@@ -218,7 +219,7 @@ export default function App() {
           key={`online-${view.code}-${view.gameId}`}
           session={onlineSession}
           mine={(p) => room.mine(p)}
-          runBots={isHost}
+          runBots={isHost && view.settled}
           submit={submitOnline}
           offline={offline}
           prefs={prefs}
@@ -226,11 +227,11 @@ export default function App() {
           notifyTurn
           turnStart={view.turnStart}
           banner={banner}
-          sidebarExtra={<RoomPanel view={view} room={room} />}
+          sidebarExtra={<RoomPanel view={view} />}
           gameOver={
             isHost
               ? { onRematch: () => (room as HostRoom).rematch(), onNewSetup: () => (room as HostRoom).toLobby(), newSetupLabel: "Back to lobby" }
-              : { onNewSetup: leaveRoom, newSetupLabel: "Leave room", note: "Waiting for the host to start a rematch…" }
+              : { onNewSetup: leaveRoom, newSetupLabel: "Leave room", note: "Waiting for the host to start a rematch. If they leave, someone else becomes host." }
           }
         />
       );
@@ -321,7 +322,7 @@ export default function App() {
               className={`btn ${confirmLeave ? "btn-danger" : "btn-ghost"}`}
               onClick={() => (confirmLeave ? leaveRoom() : setConfirmLeave(true))}
             >
-              {confirmLeave ? (view?.role === "host" ? "Close room for all?" : "Leave game?") : view?.role === "host" ? "Close room" : "Leave"}
+              {confirmLeave ? "Leave game?" : "Leave"}
             </button>
           )}
           <ThemePicker value={theme.id} onChange={(id) => setPrefs((p) => ({ ...p, theme: id }))} />

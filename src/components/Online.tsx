@@ -393,7 +393,9 @@ export function ConnectionBanner({ view, onLeave }: { view: NetView; onLeave: ()
         ? "Opening your room…"
         : "You're offline. Reconnecting…"
       : view.stage === "host-away"
-        ? "The host is away. The game continues when they're back."
+        ? view.phase === "game"
+          ? "The host is gone. Another player is taking over…"
+          : "The host is away. Waiting for them to come back."
         : view.stage === "host"
           ? "Lost touch with the host. Reconnecting…"
           : "You're offline. Reconnecting…";
@@ -405,15 +407,16 @@ export function ConnectionBanner({ view, onLeave }: { view: NetView; onLeave: ()
   );
 }
 
-export function RoomPanel({ view, room }: { view: NetView; room: HostRoom | ClientRoom }) {
+export function RoomPanel({ view }: { view: NetView }) {
   const [copied, copy] = useCopyLink(view.code);
   const online = view.members.filter((m) => m.connected).length;
   const session = view.session;
-  const dropped: Player[] =
-    session && view.role === "host" && !session.timeline[session.timeline.length - 1].result
+  const state = session?.timeline[session.timeline.length - 1];
+  const away: Player[] =
+    session && state && !state.result
       ? PLAYERS.filter((p) => {
           const s = session.seats[p];
-          return s.kind === "human" && s.owner && !view.members.find((m) => m.id === s.owner)?.connected;
+          return state.alive[p] && s.kind === "human" && s.owner && !view.members.find((m) => m.id === s.owner)?.connected;
         })
       : [];
 
@@ -421,18 +424,17 @@ export function RoomPanel({ view, room }: { view: NetView; room: HostRoom | Clie
     <section className="room-panel" aria-label="Room">
       <div className="room-panel-row">
         <span className="room-panel-code">Room {view.code}</span>
-        <span className="room-panel-msg">{online} here</span>
+        <span className="room-panel-msg">
+          {online} here{view.role === "host" ? " · you host" : ""}
+        </span>
         <button type="button" className="link-btn" onClick={copy}>
           {copied ? "Copied" : "Copy link"}
         </button>
       </div>
-      {dropped.map((p) => (
+      {away.map((p) => (
         <div key={p} className="room-panel-row">
           <span className="dot" style={{ "--pc": PLAYER_META[p].color } as CSSProperties} />
-          <span className="room-panel-msg">{session!.seats[p].name} lost connection</span>
-          <button type="button" className="link-btn" onClick={() => (room as HostRoom).botify(p)}>
-            Hand to a bot
-          </button>
+          <span className="room-panel-msg">{session!.seats[p].name} is away. A bot covers for them.</span>
         </div>
       ))}
     </section>

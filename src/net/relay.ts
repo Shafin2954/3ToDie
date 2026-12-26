@@ -189,7 +189,7 @@ export function relayNow(): number {
         .then((r) => {
           const server = Date.parse(r.headers.get("date") ?? "");
           const diff = server - Date.now();
-          if (Number.isFinite(diff) && Math.abs(diff) > 15_000) offset = diff;
+          if (Number.isFinite(diff) && Math.abs(diff) > 2000) offset = diff;
         })
         .catch(() => {});
     }

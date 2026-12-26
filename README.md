@@ -22,7 +22,9 @@ The site is plain static files; online games need no backend to run or pay for.
 - The **host's browser is the referee**: it checks every move with the same rules engine, runs the bots and keeps the clocks.
 - **Lost messages repair themselves**: the host numbers every change, guests notice gaps and ask for a fresh copy, and moves are re-sent until acknowledged (`src/net/online.ts`).
 - Invite links look like `https://…/#/room/ABC123`. Guests are seated automatically, and may arrive before the host does. Anyone who reloads gets their seat back; a host who reloads reopens the same room.
-- If the host's phone sleeps or switches apps the game waits, and picks up when they return. If a player drops, the host sees **Hand to a bot**.
+- **If the host leaves mid-game, the game goes on.** Every browser holds the whole game, so another player's takes over as referee: at once if the host pressed Leave, within seconds if they closed the page, after about 20 seconds if they vanished. If the old host returns they are a guest, in their old seat.
+- While a player is away a bot moves for them, until they're back. In the lobby nobody takes over: the room waits for its host.
+- A game does need at least one browser open. If everyone leaves, it stops until the last host reopens the page.
 
 Build-time options:
 

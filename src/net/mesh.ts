@@ -8,6 +8,9 @@ export function setBusFactory(f: BusFactory) {
   busFactory = f;
 }
 
+/** Timestamps are whole seconds, and clocks differ a little. */
+const REPLAY_SLACK_MS = 2000;
+
 interface Envelope {
   /** Recipient id; absent for everyone. */
   to?: string;
@@ -24,6 +27,7 @@ export class Mesh {
   private keys: RoomKeys;
   private links = new Map<string, DirectLink>();
   private closed = false;
+  private startedAt = Date.now();
 
   constructor(
     code: string,
@@ -45,6 +49,10 @@ export class Mesh {
 
   private receive(e: RelayEvent) {
     if (this.closed || e.pubkey === this.me.id) return;
+    // Some relays replay recent messages to new subscribers. Acting on them would, say,
+    // bring back a player who has just left. (relayNow corrects for a wrong clock.)
+    const age = relayNow() - e.created_at * 1000;
+    if (age > Date.now() - this.startedAt + REPLAY_SLACK_MS) return;
     const env = unseal(e, this.keys) as Envelope | null;
     if (!env || typeof env !== "object" || (env.to && env.to !== this.me.id)) return;
     const rtc = (env.m as { rtc?: Signal } | null)?.rtc;
