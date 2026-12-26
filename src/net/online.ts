@@ -1,17 +1,24 @@
-import Peer, { type DataConnection, type PeerOptions } from "peerjs";
 import { type Player, PLAYERS } from "../engine/board";
-import type { TimeControl } from "../engine/rules";
+import type { Castle, PromotionType, TimeControl } from "../engine/rules";
 import { BOT_NAMES, PLAYER_META, type Seat } from "../game/players";
 import { type Action, type Session, buildSession, current, performOn, startSession, validTimeControl } from "../game/store";
 import { load, remove, save } from "../game/storage";
+import { type Identity, createIdentity } from "./crypto";
+import { Mesh } from "./mesh";
+import { clearTimer, setTicker } from "./timers";
 
 /**
- * Online play without a game server.
+ * Online play without a game server of our own.
  *
- * Browsers talk to each other directly over WebRTC data channels (PeerJS). The
- * public PeerJS broker only introduces peers to each other; it never sees moves.
- * The host's browser is the referee: it validates every move with the same rules
- * engine, runs the bots, and relays the result to everyone else.
+ * The host's browser is the referee: it validates every move with the same rules engine,
+ * runs the bots and tells everyone the result. Messages travel through public relays
+ * (relay.ts), encrypted (crypto.ts), or directly between browsers when possible (direct.ts).
+ *
+ * Any message may be lost, repeated or late, so nothing depends on a single one arriving:
+ *  - The host numbers every change (`rev`). Its heartbeat carries the number, and a guest
+ *    that is behind asks for a full snapshot.
+ *  - Guests repeat each request until the host acknowledges it; the host ignores repeats.
+ *  - Guests keep knocking until the host answers, however long the host is away.
  */
 
 export type SlotKind = "open" | "player" | "easy" | "hard";
@@ -28,38 +35,56 @@ export interface Member {
   host: boolean;
 }
 
-export interface Snapshot {
+/** Actions as sent and stored: [from, to, promotion, castle, elapsed], or a letter. */
+type WireAction = [number, number, PromotionType | 0, Castle | 0, number | 0] | "r" | "t" | "c";
+
+interface Snapshot {
   phase: "lobby" | "game";
   slots: Slot[];
   members: Member[];
   seats: Seat[] | null;
   timeControl: TimeControl | null;
-  actions: Action[];
+  actions: WireAction[];
   gameId: number;
+  /** Time already used on the current turn, ms. */
+  spent: number;
 }
 
+type Request =
+  | { op: "claim"; seat: Player }
+  | { op: "unclaim" }
+  | { op: "act"; gameId: number; index: number; action: WireAction };
+
 type ClientMsg =
-  | { t: "hello"; id: string; name: string }
-  | { t: "claim"; seat: Player }
-  | { t: "unclaim" }
-  | { t: "act"; gameId: number; index: number; action: Action }
-  | { t: "resync" }
-  | { t: "pong" }
+  | { t: "hello"; name: string }
+  | { t: "beat" }
+  | { t: "req"; rid: string; req: Request }
+  | { t: "away" }
   | { t: "bye" };
 
+/** `epoch` identifies one run of the host's page; `rev` counts changes within it. */
 type HostMsg =
-  | { t: "snap"; snap: Snapshot }
-  | { t: "act"; gameId: number; index: number; action: Action }
-  | { t: "ping" }
-  | { t: "closed" };
+  | { t: "snap"; epoch: number; rev: number; snap: Snapshot }
+  | { t: "act"; epoch: number; rev: number; gameId: number; index: number; action: WireAction }
+  | { t: "beat"; epoch: number; rev: number }
+  | { t: "ack"; rid: string; ok: boolean }
+  | { t: "closed" }
+  | { t: "full" };
 
-export type NetStatus = "connecting" | "online" | "reconnecting" | "lost" | "error";
+/**
+ * connecting: first attempt · reconnecting: was in, lost touch · closed: over for good.
+ */
+export type NetStatus = "connecting" | "online" | "reconnecting" | "closed";
+/** While not online: are we missing the network, or just the host? */
+export type NetStage = "network" | "host" | "host-away";
 
 export interface NetView {
   role: "host" | "client";
   code: string;
   myId: string;
   status: NetStatus;
+  stage: NetStage;
+  /** Why the room is closed. */
   error: string | null;
   phase: "lobby" | "game";
   slots: Slot[];
@@ -68,19 +93,34 @@ export interface NetView {
   gameId: number;
   /** The clock setting chosen in the lobby. */
   timeControl: TimeControl | null;
-  /** Client only: which attempt the first join is on (1-based). */
-  joinAttempt?: number;
+  /** When the current turn began, by this device's clock. */
+  turnStart: number;
 }
 
-const ID_PREFIX = "3todie-v1-";
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 export const CODE_LENGTH = 6;
-const HOST_KEY = "3todie:host:v1";
-const RETRY_MS = 2000;
-const MAX_RETRIES = 45;
-/** Heartbeats catch peers that vanish without closing their connection (closed laptop, lost Wi-Fi). */
-const PING_MS = 2500;
-const SILENCE_MS = 9000;
+const HOST_KEY = "3todie:host:v2";
+const IDENTITY_KEY = "3todie:identity";
+const MAX_MEMBERS = 16;
+
+export const TIMING = {
+  tick: 1000,
+  beat: 5000,
+  knock: 2000,
+  /** Silence after which a guest asks the host for a sign of life, then shows it's reconnecting. */
+  probe: 11_000,
+  lost: 20_000,
+  /** Silence after which the host shows a player as gone. */
+  gone: 25_000,
+  /** How long an absent player keeps their lobby seat. */
+  lobbyGrace: 120_000,
+  resend: 1500,
+  /** Unanswered knocking before we tell the guest the host seems to be away. */
+  hostAway: 9000,
+};
+
+/** Grace for network lag when a move arrives just after the mover's clock hit zero. */
+const LAG_GRACE_MS = 1000;
 
 export function randomCode(): string {
   const bytes = new Uint32Array(CODE_LENGTH);
@@ -89,7 +129,9 @@ export function randomCode(): string {
 }
 
 export function normalizeCode(raw: string): string {
-  return raw.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, CODE_LENGTH);
+  // Pasting a whole invite link works too.
+  const link = /room\/([a-z0-9]+)/i.exec(raw);
+  return (link ? link[1] : raw).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, CODE_LENGTH);
 }
 
 export const isValidCode = (code: string) =>
@@ -100,120 +142,81 @@ export function roomLink(code: string): string {
   return `${origin}${pathname}${search}#/room/${code}`;
 }
 
-/** A per-tab identity, so a reload keeps your seat but two tabs are two players. */
-export function myClientId(): string {
-  try {
-    const existing = window.sessionStorage.getItem("3todie:client-id");
-    if (existing) return existing;
-    const id = crypto.randomUUID();
-    window.sessionStorage.setItem("3todie:client-id", id);
-    return id;
-  } catch {
-    return crypto.randomUUID();
-  }
+/** Room code from a `#/room/CODE` link, if present. */
+export function codeFromHash(hash = window.location.hash): string | null {
+  const m = /^#\/room\/([A-Za-z0-9]+)/.exec(hash);
+  if (!m) return null;
+  const code = normalizeCode(m[1]);
+  return isValidCode(code) ? code : null;
 }
 
 export const cleanName = (name: string) => name.replace(/\s+/g, " ").trim().slice(0, 16);
 
-/**
- * ICE servers. STUN lets most phones find a direct route; when that fails (common on
- * mobile data behind carrier NAT) a TURN relay carries the game. PeerJS's own free relay
- * is kept, plus extra STUN servers, plus an optional relay configured at build time:
- *   VITE_TURN_URLS="turn:host:80,turns:host:443?transport=tcp"
- *   VITE_TURN_USERNAME=…  VITE_TURN_CREDENTIAL=…
- * (TURN credentials for a browser app are always visible to its users; use ones meant for that.)
- */
-function iceServers(): RTCIceServer[] {
-  const env = import.meta.env;
-  const servers: RTCIceServer[] = [
-    { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302", "stun:stun.cloudflare.com:3478"] },
-    { urls: ["turn:eu-0.turn.peerjs.com:3478", "turn:us-0.turn.peerjs.com:3478"], username: "peerjs", credential: "peerjsp" },
-  ];
-  if (env.VITE_TURN_URLS) {
-    servers.push({
-      urls: String(env.VITE_TURN_URLS).split(",").map((u: string) => u.trim()).filter(Boolean),
-      username: env.VITE_TURN_USERNAME,
-      credential: env.VITE_TURN_CREDENTIAL,
-    });
+/** A per-tab identity, so a reload keeps your seat but two tabs are two players. */
+function guestIdentity(): Identity {
+  try {
+    const saved = window.sessionStorage.getItem(IDENTITY_KEY);
+    if (saved) return createIdentity(saved);
+  } catch {
+    /* no storage, or a damaged value: start afresh */
   }
-  return servers;
+  const me = createIdentity();
+  try {
+    window.sessionStorage.setItem(IDENTITY_KEY, me.secret);
+  } catch {
+    /* a reload will count as a new player */
+  }
+  return me;
 }
 
-function peerOptions(): PeerOptions {
-  const env = import.meta.env;
-  const opts: PeerOptions = { debug: 0, config: { iceServers: iceServers() } };
-  if (env.VITE_PEER_HOST) {
-    opts.host = env.VITE_PEER_HOST;
-    opts.port = Number(env.VITE_PEER_PORT || 443);
-    opts.path = env.VITE_PEER_PATH || "/";
-    opts.secure = env.VITE_PEER_SECURE !== "false";
-  }
-  return opts;
+// ─── Actions on the wire ─────────────────────────────────────────────────────
+
+export function encodeAction(a: Action): WireAction {
+  if (a.type !== "move") return a.type === "resign" ? "r" : a.type === "timeout" ? "t" : "c";
+  const { from, to, promotion, castle } = a.move;
+  return [from, to, promotion ?? 0, castle ?? 0, Math.round(a.elapsed ?? 0)];
 }
 
-function describePeerError(type: string): string {
-  switch (type) {
-    case "browser-incompatible":
-      return "This browser doesn't support peer-to-peer connections.";
-    case "network":
-    case "server-error":
-    case "socket-error":
-    case "socket-closed":
-      return "Couldn't reach the matchmaking service. Check your connection and try again.";
-    case "peer-unavailable":
-      return "No room with that code is open right now.";
-    case "unavailable-id":
-      return "That room code is already in use.";
-    default:
-      return "Connection failed. Please try again.";
-  }
-}
-
-const sameAction = (a: Action, b: Action) => JSON.stringify(a) === JSON.stringify(b);
-
-const perform = performOn;
-
-/** Grace for network lag when a move arrives just after the mover's clock hit zero. */
-const LAG_GRACE_MS = 1000;
-
-/** First-join attempts before giving up with an error. */
-const JOIN_ATTEMPTS = 3;
-/** How long to wait for the matchmaking service, then for the link to the host. */
-const BROKER_TIMEOUT_MS = 15000;
-const LINK_TIMEOUT_MS = 15000;
-
-
-/** Fires `onDead` when the underlying WebRTC link reports it has failed or closed. */
-function watchLink(conn: DataConnection, onDead: () => void) {
-  const attach = () => {
-    const pc = conn.peerConnection;
-    if (!pc) return false;
-    pc.addEventListener("connectionstatechange", () => {
-      if (pc.connectionState === "failed" || pc.connectionState === "closed") onDead();
-    });
-    return true;
+export function decodeAction(w: WireAction): Action {
+  if (w === "r") return { type: "resign" };
+  if (w === "t") return { type: "timeout" };
+  if (w === "c") return { type: "claim" };
+  if (!Array.isArray(w)) throw new Error("Unreadable action");
+  const [from, to, promotion, castle, elapsed] = w;
+  return {
+    type: "move",
+    move: { from, to, ...(promotion ? { promotion } : {}), ...(castle ? { castle } : {}) },
+    ...(elapsed > 0 ? { elapsed } : {}),
   };
-  if (!attach()) conn.on("open", () => void attach());
 }
+
+const sameAction = (a: Action, b: Action) => JSON.stringify(encodeAction(a)) === JSON.stringify(encodeAction(b));
 
 function isMessage(x: unknown): x is { t: string } {
   return !!x && typeof x === "object" && typeof (x as { t?: unknown }).t === "string";
 }
 
+// ─── Shared by host and guest ────────────────────────────────────────────────
+
 type Listener = () => void;
 
 abstract class Room {
-  protected listeners = new Set<Listener>();
-  protected peer: Peer | null = null;
+  private listeners = new Set<Listener>();
+  private ticker = 0;
+  private hiddenAt = 0;
+  protected mesh!: Mesh;
+  protected me: Identity;
   protected disposed = false;
   view: NetView;
 
-  constructor(role: "host" | "client", code: string, myId: string) {
+  constructor(role: "host" | "client", code: string, me: Identity) {
+    this.me = me;
     this.view = {
       role,
       code,
-      myId,
+      myId: me.id,
       status: "connecting",
+      stage: "network",
       error: null,
       phase: "lobby",
       slots: PLAYERS.map(() => ({ kind: "open" as const })),
@@ -221,8 +224,48 @@ abstract class Room {
       session: null,
       gameId: 0,
       timeControl: null,
+      turnStart: Date.now(),
     };
   }
+
+  /** Called at the end of subclass constructors, once their fields exist. */
+  protected connect() {
+    this.mesh = new Mesh(this.view.code, this.me, {
+      message: (from, msg) => {
+        if (!this.disposed && isMessage(msg)) this.receive(from, msg);
+      },
+      status: () => this.onNetwork(),
+      allowDirect: (id) => this.view.members.some((m) => m.id === id),
+    });
+    this.ticker = setTicker(() => this.tick(), TIMING.tick);
+    if (typeof window !== "undefined") {
+      window.addEventListener("online", this.wake);
+      window.addEventListener("pagehide", this.onHide);
+      window.addEventListener("pageshow", this.onShow);
+      document.addEventListener("visibilitychange", this.onVisibility);
+    }
+  }
+
+  protected abstract receive(from: string, msg: { t: string }): void;
+  protected abstract onNetwork(): void;
+  protected abstract tick(): void;
+  /** The device woke up or came back online. */
+  protected abstract onWake(): void;
+  protected onHide = () => {};
+
+  private wake = () => {
+    if (this.disposed) return;
+    // Sockets that slept through a suspension often look open but are dead.
+    this.mesh.kick();
+    this.onWake();
+  };
+  private onShow = (e: PageTransitionEvent) => {
+    if (e.persisted) this.wake();
+  };
+  private onVisibility = () => {
+    if (document.visibilityState === "hidden") this.hiddenAt = Date.now();
+    else if (this.hiddenAt && Date.now() - this.hiddenAt > 4000) this.wake();
+  };
 
   subscribe = (fn: Listener) => {
     this.listeners.add(fn);
@@ -235,6 +278,8 @@ abstract class Room {
 
   protected set(patch: Partial<NetView>) {
     if (this.disposed) return;
+    const keys = Object.keys(patch) as (keyof NetView)[];
+    if (keys.every((k) => Object.is(this.view[k], patch[k]))) return;
     this.view = { ...this.view, ...patch };
     for (const fn of this.listeners) fn();
   }
@@ -247,47 +292,81 @@ abstract class Room {
 
   abstract submit(action: Action, expectIndex: number): void;
   abstract leave(): void;
+
+  protected dispose() {
+    this.disposed = true;
+    clearTimer(this.ticker);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("online", this.wake);
+      window.removeEventListener("pagehide", this.onHide);
+      window.removeEventListener("pageshow", this.onShow);
+      document.removeEventListener("visibilitychange", this.onVisibility);
+    }
+    this.mesh.close();
+  }
 }
 
 // ─── Host ────────────────────────────────────────────────────────────────────
 
 interface SavedHost {
   code: string;
-  myId: string;
+  secret: string;
   name: string;
   snap: Snapshot;
 }
 
 export function savedHostRoom(): SavedHost | null {
   const s = load<SavedHost>(HOST_KEY);
-  if (!s || typeof s.code !== "string" || !s.snap || !Array.isArray(s.snap.actions)) return null;
+  if (!s || typeof s.code !== "string" || typeof s.secret !== "string" || !s.snap || !Array.isArray(s.snap.actions)) return null;
   return s;
 }
 
-export function forgetHostRoom() {
-  remove(HOST_KEY);
+/**
+ * Only one tab may host a room: opening your own invite link in a second tab should join
+ * the room, not start a rival copy. Returns a release function, or null if it's taken.
+ */
+export async function claimHosting(code: string): Promise<(() => void) | null> {
+  if (typeof navigator === "undefined" || !navigator.locks) return () => {};
+  const attempt = () =>
+    new Promise<(() => void) | null>((resolve) => {
+      navigator.locks
+        .request(`3todie-host-${code}`, { ifAvailable: true }, (lock) =>
+          lock ? new Promise<void>((release) => resolve(release)) : resolve(null),
+        )
+        .catch(() => resolve(() => {}));
+    });
+  for (let i = 0; i < 3; i++) {
+    const release = await attempt();
+    if (release) return release;
+    // After a reload the previous page may need a moment to let go.
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return null;
 }
 
 export class HostRoom extends Room {
-  private conns = new Map<string, DataConnection>();
-  /** When the current turn began, by the host's clock. */
-  private turnStart = Date.now();
-  private lastSeen = new Map<DataConnection, number>();
-  private heartbeat = 0;
   private name: string;
-  private idRetries = 0;
-  private fresh: boolean;
+  private release: () => void;
+  private epoch = Date.now();
+  private rev = 1;
+  private lastSeen = new Map<string, number>();
+  private goneSince = new Map<string, number>();
+  /** Results of recent requests, so a repeat gets the same answer without running twice. */
+  private answered = new Map<string, boolean>();
+  private lastBeat = 0;
+  private lastTick = Date.now();
 
-  constructor(name: string, resume?: SavedHost) {
-    const myId = resume?.myId ?? myClientId();
-    super("host", resume?.code ?? randomCode(), myId);
+  constructor(name: string, opts: { code?: string; resume?: SavedHost; release?: () => void } = {}) {
+    const { resume } = opts;
+    super("host", resume?.code ?? opts.code ?? randomCode(), createIdentity(resume?.secret));
     this.name = cleanName(name) || "Host";
-    this.fresh = !resume;
+    this.release = opts.release ?? (() => {});
+    const myId = this.me.id;
     if (resume) {
       const snap = resume.snap;
       let session: Session | null = null;
       try {
-        session = snap.seats ? buildSession(snap.seats, validTimeControl(snap.timeControl), snap.actions) : null;
+        session = snap.seats ? buildSession(snap.seats, validTimeControl(snap.timeControl), snap.actions.map(decodeAction)) : null;
       } catch {
         session = null;
       }
@@ -298,7 +377,7 @@ export class HostRoom extends Room {
         gameId: snap.gameId,
         timeControl: validTimeControl(snap.timeControl),
         session,
-        members: snap.members.map((m) => ({ ...m, connected: m.id === myId })),
+        members: snap.members.map((m) => (m.id === myId ? { ...m, name: this.name, connected: true } : { ...m, connected: false })),
       };
     } else {
       this.view = {
@@ -307,158 +386,140 @@ export class HostRoom extends Room {
         members: [{ id: myId, name: this.name, connected: true, host: true }],
       };
     }
-    this.open();
-    this.heartbeat = window.setInterval(() => this.beat(), PING_MS);
+    this.connect();
+    this.persist();
   }
 
-  private beat() {
+  protected onNetwork() {
+    if (this.mesh.ready()) {
+      const wasDown = this.view.status !== "online";
+      this.set({ status: "online" });
+      // Announce ourselves on every relay as it comes up: a guest may only be on that one.
+      if (wasDown || Date.now() - this.lastBeat > 300) this.beat(true);
+    } else if (this.view.status === "online") {
+      this.set({ status: "reconnecting", stage: "network" });
+    }
+  }
+
+  protected onWake() {
+    // Give everyone a fresh chance to answer before calling them gone.
+    for (const id of this.lastSeen.keys()) this.lastSeen.set(id, Date.now());
+    this.beat(true);
+  }
+
+  private guests = () => this.view.members.filter((m) => m.id !== this.me.id).map((m) => m.id);
+
+  /** `announce` also reaches people who are knocking but not in yet. */
+  private beat(announce = false) {
+    this.lastBeat = Date.now();
+    const ids = announce ? ["anyone"] : this.guests();
+    if (ids.length) this.mesh.broadcast(ids, { t: "beat", epoch: this.epoch, rev: this.rev } satisfies HostMsg);
+  }
+
+  protected tick() {
     const now = Date.now();
-    for (const [id, conn] of this.conns) {
-      const seen = this.lastSeen.get(conn) ?? now;
-      if (now - seen > SILENCE_MS) {
-        this.conns.delete(id);
-        this.lastSeen.delete(conn);
-        conn.close();
-        this.markGone(id);
-      } else if (conn.open) {
-        conn.send({ t: "ping" } satisfies HostMsg);
+    // If this page itself was asleep, the silence was ours, not theirs.
+    if (now - this.lastTick > 6000) this.onWake();
+    this.lastTick = now;
+    if (now - this.lastBeat >= TIMING.beat) this.beat();
+    for (const m of this.view.members) {
+      if (m.id === this.me.id) continue;
+      if (m.connected && now - (this.lastSeen.get(m.id) ?? 0) > TIMING.gone) this.markGone(m.id);
+      else if (!m.connected && this.view.phase === "lobby") {
+        const since = this.goneSince.get(m.id) ?? now;
+        this.goneSince.set(m.id, since);
+        if (now - since > TIMING.lobbyGrace) this.removeMember(m.id);
       }
     }
   }
 
-  private openTimer = 0;
-
-  private open() {
-    if (this.disposed) return;
-    const peer = new Peer(ID_PREFIX + this.view.code.toLowerCase(), peerOptions());
-    this.peer = peer;
-    window.clearTimeout(this.openTimer);
-    // Never sit on "Opening your room…" forever if the matchmaking service can't be reached.
-    this.openTimer = window.setTimeout(() => {
-      if (this.peer === peer && !peer.open && !this.disposed && this.view.status !== "online") {
-        this.set({ status: "error", error: "Couldn't reach the matchmaking service. Check your connection and try again." });
-      }
-    }, BROKER_TIMEOUT_MS);
-    peer.on("open", () => {
-      window.clearTimeout(this.openTimer);
-      this.idRetries = 0;
-      this.set({ status: "online", error: null });
-      this.persist();
-    });
-    peer.on("connection", (conn) => this.accept(conn));
-    peer.on("disconnected", () => {
-      // Lost the broker; existing peer links keep working. Try to re-register.
-      if (!this.disposed && !peer.destroyed) {
-        window.setTimeout(() => {
-          if (!this.disposed && !peer.destroyed && peer.disconnected) peer.reconnect();
-        }, RETRY_MS);
-      }
-    });
-    peer.on("error", (err) => {
-      const type = (err as { type?: string }).type ?? "";
-      if (type === "unavailable-id") {
-        peer.destroy();
-        if (this.fresh && this.view.members.length === 1 && this.view.phase === "lobby") {
-          // A brand-new room just collided with another code: pick a new one.
-          this.view = { ...this.view, code: randomCode() };
-          this.open();
-        } else if (this.idRetries++ < 15) {
-          // After a reload the broker may still hold our old id for a few seconds.
-          this.set({ status: "reconnecting" });
-          window.setTimeout(() => this.open(), RETRY_MS);
-        } else {
-          this.set({ status: "error", error: describePeerError(type) });
-        }
-        return;
-      }
-      if (type === "peer-unavailable") return; // irrelevant for the host
-      if (this.view.status === "connecting") {
-        this.set({ status: "error", error: describePeerError(type) });
-      }
-    });
-  }
-
-  private accept(conn: DataConnection) {
-    let memberId: string | null = null;
-    conn.on("data", (raw) => {
-      this.lastSeen.set(conn, Date.now());
-      if (!isMessage(raw)) return;
-      const msg = raw as ClientMsg;
-      if (msg.t === "hello") {
-        if (typeof msg.id !== "string" || !msg.id || msg.id === this.view.myId) {
-          conn.close();
-          return;
-        }
-        memberId = msg.id;
-        const prev = this.conns.get(msg.id);
-        if (prev && prev !== conn) prev.close();
-        this.conns.set(msg.id, conn);
-        const name = cleanName(String(msg.name ?? "")) || "Guest";
-        const exists = this.view.members.some((m) => m.id === msg.id);
-        const members = exists
-          ? this.view.members.map((m) => (m.id === msg.id ? { ...m, name, connected: true } : m))
-          : [...this.view.members, { id: msg.id, name, connected: true, host: false }];
-        this.update({ members });
-        return;
-      }
-      if (!memberId || this.conns.get(memberId) !== conn) return;
-      this.handle(memberId, msg, conn);
-    });
-    const drop = () => {
-      this.lastSeen.delete(conn);
-      if (!memberId || this.conns.get(memberId) !== conn) return;
-      this.conns.delete(memberId);
-      this.markGone(memberId);
-    };
-    conn.on("close", drop);
-    conn.on("error", drop);
-    watchLink(conn, drop);
-  }
-
   private markGone(id: string) {
-    const inLobby = this.view.phase === "lobby";
-    const members = this.view.members.map((m) => (m.id === id ? { ...m, connected: false } : m));
-    // In the lobby a departing player frees their seat; in a game they keep it so they can rejoin.
-    const slots = inLobby
-      ? this.view.slots.map((s) => (s.kind === "player" && s.owner === id ? { kind: "open" as const } : s))
-      : this.view.slots;
-    this.update({ members: inLobby ? members.filter((m) => m.id !== id) : members, slots });
+    this.goneSince.set(id, Date.now());
+    this.mesh.dropDirect(id);
+    this.update({ members: this.view.members.map((m) => (m.id === id ? { ...m, connected: false } : m)) });
   }
 
-  private handle(id: string, msg: ClientMsg, conn: DataConnection) {
-    switch (msg.t) {
+  private removeMember(id: string) {
+    this.goneSince.delete(id);
+    this.lastSeen.delete(id);
+    this.mesh.dropDirect(id);
+    this.update({
+      members: this.view.members.filter((m) => m.id !== id),
+      slots: this.view.slots.map((s) => (s.owner === id ? { kind: "open" as const } : s)),
+    });
+  }
+
+  protected receive(from: string, raw: { t: string }) {
+    const msg = raw as ClientMsg;
+    const member = this.view.members.find((m) => m.id === from);
+    if (msg.t === "hello") return this.welcome(from, cleanName(String(msg.name ?? "")) || "Guest", member);
+    if (!member) return;
+    if (msg.t === "bye") {
+      // Mid-game they keep their seat, in case they come back.
+      if (this.view.phase === "lobby") this.removeMember(from);
+      else this.markGone(from);
+      return;
+    }
+    if (msg.t === "away") return this.markGone(from);
+    this.lastSeen.set(from, Date.now());
+    if (!member.connected) this.update({ members: this.view.members.map((m) => (m.id === from ? { ...m, connected: true } : m)) });
+    if (msg.t === "req") {
+      let ok = this.answered.get(msg.rid);
+      if (ok === undefined) {
+        ok = this.handle(from, msg.req);
+        this.answered.set(msg.rid, ok);
+        if (this.answered.size > 300) this.answered.delete(this.answered.keys().next().value!);
+      }
+      this.mesh.send(from, { t: "ack", rid: msg.rid, ok } satisfies HostMsg);
+      // They have the wrong picture: show them the right one.
+      if (!ok) this.sendSnap(from);
+    }
+  }
+
+  private welcome(id: string, name: string, member: Member | undefined) {
+    if (!member && this.view.members.length >= MAX_MEMBERS) {
+      this.mesh.send(id, { t: "full" } satisfies HostMsg);
+      return;
+    }
+    this.lastSeen.set(id, Date.now());
+    if (member?.connected && member.name === name) return this.sendSnap(id);
+    if (member) {
+      this.update({ members: this.view.members.map((m) => (m.id === id ? { ...m, name, connected: true } : m)) });
+      return;
+    }
+    // Newcomers sit down straight away; they can still move or stand up.
+    const free = this.view.phase === "lobby" ? this.view.slots.findIndex((s) => s.kind === "open") : -1;
+    this.update({
+      members: [...this.view.members, { id, name, connected: true, host: false }],
+      slots: this.view.slots.map((s, i) => (i === free ? { kind: "player" as const, owner: id } : s)),
+    });
+  }
+
+  private handle(id: string, req: Request): boolean {
+    switch (req?.op) {
       case "claim": {
-        if (this.view.phase !== "lobby" || !PLAYERS.includes(msg.seat)) return this.sendSnap(conn);
-        const slot = this.view.slots[msg.seat];
-        if (slot.kind !== "open") return this.sendSnap(conn);
-        const slots = this.view.slots.map((s, i) => {
-          if (i === msg.seat) return { kind: "player" as const, owner: id };
-          return s.kind === "player" && s.owner === id ? { kind: "open" as const } : s;
+        if (this.view.phase !== "lobby" || this.view.slots[req.seat]?.kind !== "open") return false;
+        this.update({
+          slots: this.view.slots.map((s, i) => {
+            if (i === req.seat) return { kind: "player" as const, owner: id };
+            return s.owner === id ? { kind: "open" as const } : s;
+          }),
         });
-        this.update({ slots });
-        return;
+        return true;
       }
       case "unclaim": {
-        if (this.view.phase !== "lobby") return;
-        this.update({
-          slots: this.view.slots.map((s) => (s.kind === "player" && s.owner === id ? { kind: "open" as const } : s)),
-        });
-        return;
+        if (this.view.phase !== "lobby") return false;
+        this.update({ slots: this.view.slots.map((s) => (s.owner === id ? { kind: "open" as const } : s)) });
+        return true;
       }
-      case "act": {
-        if (msg.gameId !== this.view.gameId || !this.apply(msg.action, msg.index, id)) this.sendSnap(conn);
-        return;
-      }
-      case "resync":
-        this.sendSnap(conn);
-        return;
-      case "pong":
-        return;
-      case "bye":
-        this.conns.delete(id);
-        conn.close();
-        this.markGone(id);
-        return;
+      case "act":
+        try {
+          return req.gameId === this.view.gameId && this.apply(decodeAction(req.action), req.index, id);
+        } catch {
+          return false;
+        }
+      default:
+        return false;
     }
   }
 
@@ -469,58 +530,50 @@ export class HostRoom extends Room {
     const state = current(session);
     if (state.result) return false;
     const seat = session.seats[state.turn];
-    const isHost = by === this.view.myId;
-    const allowed =
-      action.type === "timeout" ? isHost : seat.kind === "human" ? seat.owner === by : isHost;
+    const isHost = by === this.me.id;
+    const allowed = action.type === "timeout" ? isHost : seat.kind === "human" ? seat.owner === by : isHost;
     if (!allowed) return false;
 
     // The host's own stopwatch is the only one that counts.
-    let act: Action;
-    const spent = Date.now() - this.turnStart;
+    let act: Action = action;
+    const spent = Date.now() - this.view.turnStart;
     const left = state.clock?.remaining[state.turn];
     if (action.type === "timeout") {
       if (left === undefined || spent < left - 500) return false;
-      act = { type: "timeout" };
     } else if (action.type === "move") {
       if (left === undefined) act = { type: "move", move: action.move };
       else if (spent > left + LAG_GRACE_MS) act = { type: "timeout" };
-      else act = { type: "move", move: action.move, elapsed: Math.min(spent, left) };
-    } else if (action.type === "resign") {
-      act = { type: "resign" };
-    } else if (action.type === "claim") {
-      act = { type: "claim" };
-    } else {
-      return false;
+      else act = { type: "move", move: action.move, elapsed: Math.round(Math.min(spent, left)) };
     }
 
     let next: Session;
     try {
-      next = perform(session, act);
+      next = performOn(session, act);
     } catch {
       return false;
     }
-    this.turnStart = Date.now();
-    this.set({ session: next });
-    this.broadcast({ t: "act", gameId: this.view.gameId, index, action: act });
+    this.set({ session: next, turnStart: Date.now() });
+    this.rev++;
+    this.toAll({ t: "act", epoch: this.epoch, rev: this.rev, gameId: this.view.gameId, index, action: encodeAction(act) });
     this.persist();
     return true;
   }
 
   submit(action: Action, expectIndex: number) {
-    this.apply(action, expectIndex, this.view.myId);
+    this.apply(action, expectIndex, this.me.id);
   }
 
   // ── Host-only controls ───────────────────────────────────────────────────
 
   setSlot(p: Player, kind: SlotKind) {
     if (this.view.phase !== "lobby") return;
-    const slots = this.view.slots.map((s, i) => {
-      if (i === p) return kind === "player" ? { kind, owner: this.view.myId } : { kind };
-      // Taking a seat yourself leaves your previous one.
-      if (kind === "player" && s.kind === "player" && s.owner === this.view.myId) return { kind: "open" as const };
-      return s;
+    this.update({
+      slots: this.view.slots.map((s, i) => {
+        if (i === p) return kind === "player" ? { kind, owner: this.me.id } : { kind };
+        // Taking a seat yourself leaves your previous one.
+        return kind === "player" && s.owner === this.me.id ? { kind: "open" as const } : s;
+      }),
     });
-    this.update({ slots });
   }
 
   start() {
@@ -532,34 +585,32 @@ export class HostRoom extends Room {
       }
       return { name: BOT_NAMES[i], kind: s.kind === "hard" ? "hard" : "easy" };
     });
-    this.turnStart = Date.now();
-    this.update({ phase: "game", session: startSession(seats, this.view.timeControl), gameId: this.view.gameId + 1 });
+    this.newGame(startSession(seats, this.view.timeControl));
   }
 
   rematch() {
     const session = this.view.session;
-    if (!session) return;
-    this.turnStart = Date.now();
-    this.update({
-      phase: "game",
-      session: startSession(session.seats, session.timeControl),
-      gameId: this.view.gameId + 1,
-    });
+    if (session) this.newGame(startSession(session.seats, session.timeControl));
+  }
+
+  private newGame(session: Session) {
+    this.update({ phase: "game", session, gameId: this.view.gameId + 1, turnStart: Date.now() });
   }
 
   setTimeControl(tc: TimeControl | null) {
-    if (this.view.phase !== "lobby") return;
-    this.update({ timeControl: tc });
+    if (this.view.phase === "lobby") this.update({ timeControl: tc });
   }
 
   toLobby() {
     // Drop seats of players who are gone.
-    const present = new Set(this.view.members.filter((m) => m.connected).map((m) => m.id));
+    const members = this.view.members.filter((m) => m.connected);
     this.update({
       phase: "lobby",
       session: null,
-      members: this.view.members.filter((m) => m.connected),
-      slots: this.view.slots.map((s) => (s.kind === "player" && !present.has(s.owner!) ? { kind: "open" as const } : s)),
+      members,
+      slots: this.view.slots.map((s) =>
+        s.kind === "player" && !members.some((m) => m.id === s.owner) ? { kind: "open" as const } : s,
+      ),
     });
   }
 
@@ -572,306 +623,235 @@ export class HostRoom extends Room {
   }
 
   leave() {
-    this.broadcast({ t: "closed" });
-    forgetHostRoom();
+    this.toAll({ t: "closed" });
+    remove(HOST_KEY);
     this.dispose();
-  }
-
-  /** Try registering the room again after the matchmaking service couldn't be reached. */
-  retry() {
-    if (this.disposed) return;
-    this.set({ status: "connecting", error: null });
-    this.peer?.destroy();
-    this.open();
-  }
-
-  dispose() {
-    this.disposed = true;
-    window.clearTimeout(this.openTimer);
-    window.clearInterval(this.heartbeat);
-    // Give the "closed" message a moment to flush before tearing down.
-    const peer = this.peer;
-    window.setTimeout(() => peer?.destroy(), 250);
+    this.release();
   }
 
   private snapshot(): Snapshot {
+    const { phase, slots, members, session, timeControl, gameId, turnStart } = this.view;
     return {
-      phase: this.view.phase,
-      slots: this.view.slots,
-      members: this.view.members,
-      seats: this.view.session?.seats ?? null,
-      timeControl: this.view.session?.timeControl ?? this.view.timeControl,
-      actions: this.view.session?.actions ?? [],
-      gameId: this.view.gameId,
+      phase,
+      slots,
+      members,
+      seats: session?.seats ?? null,
+      timeControl: session?.timeControl ?? timeControl,
+      actions: (session?.actions ?? []).map(encodeAction),
+      gameId,
+      spent: Date.now() - turnStart,
     };
   }
 
+  private snapMsg = (): HostMsg => ({ t: "snap", epoch: this.epoch, rev: this.rev, snap: this.snapshot() });
+
   private update(patch: Partial<NetView>) {
     this.set(patch);
-    const snap: HostMsg = { t: "snap", snap: this.snapshot() };
-    this.broadcast(snap);
+    this.rev++;
+    this.toAll(this.snapMsg());
     this.persist();
   }
 
-  private sendSnap(conn: DataConnection) {
-    if (conn.open) conn.send({ t: "snap", snap: this.snapshot() } satisfies HostMsg);
+  private sendSnap(id: string) {
+    this.mesh.send(id, this.snapMsg());
   }
 
-  private broadcast(msg: HostMsg) {
-    for (const conn of this.conns.values()) {
-      if (conn.open) conn.send(msg);
-    }
+  private toAll(msg: HostMsg) {
+    const ids = this.view.members.filter((m) => m.connected && m.id !== this.me.id).map((m) => m.id);
+    if (ids.length) this.mesh.broadcast(ids, msg);
   }
 
   private persist() {
     if (this.disposed) return;
-    save(HOST_KEY, { code: this.view.code, myId: this.view.myId, name: this.name, snap: this.snapshot() } satisfies SavedHost);
+    save(HOST_KEY, { code: this.view.code, secret: this.me.secret, name: this.name, snap: this.snapshot() } satisfies SavedHost);
   }
 }
 
-// ─── Client ──────────────────────────────────────────────────────────────────
+// ─── Guest ───────────────────────────────────────────────────────────────────
+
+interface Pending {
+  rid: string;
+  req: Request;
+  sentAt: number;
+  tries: number;
+}
 
 export class ClientRoom extends Room {
-  private conn: DataConnection | null = null;
-  private joinAttempt = 1;
-  private brokerTimer = 0;
   private name: string;
-  private retries = 0;
-  private everConnected = false;
-  private retryTimer = 0;
-  private closedByHost = false;
+  /** Pinned the first time the host answers. */
+  private hostId: string | null = null;
+  private epoch = 0;
+  private rev = 0;
   private lastHeard = 0;
-  private watchdog = 0;
-  private onPageHide = () => this.send({ t: "bye" });
+  private lastHello = 0;
+  private lastBeat = 0;
+  private knockingSince = 0;
+  private pending: Pending[] = [];
+  private directTries = 0;
+  private lastDirect = 0;
 
   constructor(code: string, name: string) {
-    super("client", code, myClientId());
+    super("client", code, guestIdentity());
     this.name = cleanName(name) || "Guest";
-    this.openPeer();
-    this.watchdog = window.setInterval(() => {
-      const conn = this.conn;
-      if (conn?.open && Date.now() - this.lastHeard > SILENCE_MS) {
-        this.conn = null;
-        conn.close();
-        this.scheduleRetry(true);
-      }
-    }, PING_MS);
-    window.addEventListener("pagehide", this.onPageHide);
+    this.connect();
   }
 
-  private openPeer() {
-    if (this.disposed) return;
-    const peer = new Peer(peerOptions());
-    this.peer = peer;
-    window.clearTimeout(this.brokerTimer);
-    if (!this.everConnected) {
-      this.brokerTimer = window.setTimeout(() => {
-        if (this.peer === peer && !peer.open && !this.disposed) {
-          this.failJoin("Couldn't reach the matchmaking service. Check your connection and try again.");
-        }
-      }, BROKER_TIMEOUT_MS);
+  protected override onHide = () => {
+    // Tell the host at once rather than letting them wait for a timeout. Our seat is kept.
+    if (this.hostId) this.mesh.send(this.hostId, { t: "away" } satisfies ClientMsg);
+  };
+
+  protected onNetwork() {
+    if (this.view.status === "online" || this.view.status === "closed") return;
+    if (!this.mesh.ready()) this.set({ stage: "network" });
+    else if (this.view.stage === "network") {
+      this.knockingSince = Date.now();
+      this.set({ stage: "host" });
+      this.hello();
+    } else if (Date.now() - this.lastHello > 400) {
+      // One more relay just came up; it may be the one the host is on.
+      this.hello();
     }
-    peer.on("open", () => {
-      window.clearTimeout(this.brokerTimer);
-      this.connect();
-    });
-    peer.on("disconnected", () => {
-      if (!this.disposed && !peer.destroyed) {
-        window.setTimeout(() => {
-          if (!this.disposed && !peer.destroyed && peer.disconnected) peer.reconnect();
-        }, RETRY_MS);
-      }
-    });
-    peer.on("error", (err) => {
-      if (this.peer !== peer) return; // a discarded attempt
-      const type = (err as { type?: string }).type ?? "";
-      if (type === "peer-unavailable") {
-        if (!this.everConnected) this.failJoin(describePeerError(type));
-        else this.scheduleRetry();
-        return;
-      }
-      if (!this.everConnected) {
-        this.failJoin(describePeerError(type));
-      } else if (peer.destroyed) {
-        this.scheduleRetry(true);
-      }
-    });
   }
 
-  private connect() {
-    if (this.disposed || !this.peer || this.peer.destroyed) return;
-    const conn = this.peer.connect(ID_PREFIX + this.view.code.toLowerCase(), { reliable: true });
-    this.conn = conn;
-    // A direct link can fail silently (e.g. strict firewalls), so don't wait forever.
-    const LINK_FAIL =
-      "Couldn't connect to the host. Mobile data or a strict Wi-Fi/VPN can block game connections — try again, or switch networks.";
-    const timeout = window.setTimeout(() => {
-      if (this.conn !== conn || conn.open || this.disposed) return;
-      this.conn = null;
-      conn.close();
-      if (this.everConnected) this.scheduleRetry(true);
-      else this.failJoin(LINK_FAIL);
-    }, LINK_TIMEOUT_MS);
-    conn.on("open", () => {
-      window.clearTimeout(timeout);
-      if (this.conn !== conn) return;
-      this.everConnected = true;
-      this.retries = 0;
-      this.lastHeard = Date.now();
-      conn.send({ t: "hello", id: this.view.myId, name: this.name } satisfies ClientMsg);
-      this.set({ status: "online", error: null });
-    });
-    conn.on("data", (raw) => {
-      if (this.conn !== conn || !isMessage(raw)) return;
-      this.lastHeard = Date.now();
-      this.receive(raw as HostMsg);
-    });
-    const lost = () => {
-      if (this.conn !== conn || this.disposed) return;
-      window.clearTimeout(timeout);
-      this.conn = null;
-      // A link that fails before it ever opened used to be dropped silently, leaving
-      // "Connecting…" on screen forever. Now it retries, then reports the failure.
-      if (this.everConnected) this.scheduleRetry();
-      else this.failJoin(LINK_FAIL);
-    };
-    conn.on("close", lost);
-    conn.on("error", lost);
-    watchLink(conn, () => {
-      if (this.conn !== conn) return;
-      conn.close();
-      lost();
-    });
+  protected onWake() {
+    if (this.view.status !== "closed") this.hello();
   }
 
-  /** A first-join attempt failed: try again with a fresh connection, or give up clearly. */
-  private failJoin(message: string) {
-    if (this.disposed || this.everConnected || this.closedByHost) return;
-    window.clearTimeout(this.brokerTimer);
-    window.clearTimeout(this.retryTimer);
-    this.retryTimer = 0;
-    const conn = this.conn;
-    this.conn = null;
-    conn?.close();
-    // "No room with that code" won't fix itself by retrying.
-    const final = this.joinAttempt >= JOIN_ATTEMPTS || message === describePeerError("peer-unavailable");
-    if (final) {
-      this.peer?.destroy();
-      this.set({ status: "error", error: message, joinAttempt: this.joinAttempt });
+  private hello() {
+    this.lastHello = Date.now();
+    const msg: ClientMsg = { t: "hello", name: this.name };
+    if (this.hostId) this.mesh.send(this.hostId, msg, true);
+    else this.mesh.broadcast(["host"], msg);
+  }
+
+  protected tick() {
+    if (this.view.status === "closed") return;
+    const now = Date.now();
+    if (this.view.status !== "online") {
+      if (this.mesh.ready()) {
+        if (now - this.lastHello >= TIMING.knock) this.hello();
+        if (this.view.stage === "host" && now - this.knockingSince > TIMING.hostAway) this.set({ stage: "host-away" });
+      }
       return;
     }
-    this.joinAttempt++;
-    this.set({ status: "connecting", error: null, joinAttempt: this.joinAttempt });
-    this.retryTimer = window.setTimeout(() => {
-      this.retryTimer = 0;
-      this.peer?.destroy();
-      this.openPeer();
-    }, 1200);
-  }
 
-  private scheduleRetry(newPeer = false) {
-    if (this.disposed || this.retryTimer || this.closedByHost) return;
-    if (this.retries++ >= MAX_RETRIES) {
-      this.set({ status: "lost", error: "Lost connection to the host." });
+    const quiet = now - this.lastHeard;
+    if (quiet > TIMING.lost) {
+      if (this.hostId) this.mesh.dropDirect(this.hostId);
+      this.knockingSince = now;
+      this.set({ status: "reconnecting", stage: this.mesh.ready() ? "host" : "network" });
+      this.hello();
       return;
     }
-    this.set({ status: "reconnecting" });
-    this.retryTimer = window.setTimeout(() => {
-      this.retryTimer = 0;
-      if (newPeer || !this.peer || this.peer.destroyed) {
-        this.peer?.destroy();
-        this.openPeer();
-      } else if (this.peer.disconnected) {
-        this.peer.reconnect();
-        this.connect();
-      } else {
-        this.connect();
-      }
-    }, RETRY_MS);
-  }
+    if (quiet > TIMING.probe && now - this.lastHello >= TIMING.knock) this.hello();
 
-  /** Try again after the connection was given up on. */
-  retry() {
-    this.retries = 0;
-    this.closedByHost = false;
-    if (!this.everConnected) {
-      // Never got in: start the join over.
-      this.joinAttempt = 1;
-      this.set({ status: "connecting", error: null, joinAttempt: 1 });
-      this.peer?.destroy();
-      this.openPeer();
-      return;
+    for (const p of this.pending) {
+      if (now - p.sentAt < TIMING.resend) continue;
+      p.sentAt = now;
+      p.tries++;
+      this.mesh.send(this.hostId!, { t: "req", rid: p.rid, req: p.req } satisfies ClientMsg, true);
     }
-    this.set({ status: "reconnecting", error: null });
-    this.scheduleRetry(true);
+    if (now - this.lastBeat >= TIMING.beat) {
+      this.lastBeat = now;
+      this.mesh.send(this.hostId!, { t: "beat" } satisfies ClientMsg);
+    }
+    if (!this.mesh.isDirect(this.hostId!) && this.directTries < 4 && now - this.lastDirect > 30_000) {
+      this.lastDirect = now;
+      this.directTries++;
+      this.mesh.connectDirect(this.hostId!);
+    }
   }
 
-  private receive(msg: HostMsg) {
+  protected receive(from: string, raw: { t: string }) {
+    const msg = raw as HostMsg;
+    if (this.view.status === "closed") return;
+    if (this.hostId === null) {
+      if (msg.t === "full") return this.end("This room is full.");
+      // A beat before we've been let in means the host just came (back) to life.
+      if (msg.t === "beat" && Date.now() - this.lastHello > 400) this.hello();
+      if (msg.t !== "snap" || !msg.snap?.members?.some((m) => m.host && m.id === from)) return;
+      this.hostId = from;
+    }
+    if (from !== this.hostId) return;
+    this.lastHeard = Date.now();
+
     switch (msg.t) {
-      case "ping":
-        this.send({ t: "pong" });
-        return;
       case "snap":
+        if (msg.epoch < this.epoch || (msg.epoch === this.epoch && msg.rev < this.rev)) return;
         this.applySnap(msg.snap);
+        this.epoch = msg.epoch;
+        this.rev = msg.rev;
+        this.set({ status: "online", error: null });
         return;
-      case "act": {
-        const session = this.view.session;
-        if (!session || msg.gameId !== this.view.gameId) return this.requestSync();
-        const len = session.actions.length;
-        if (msg.index < len) {
-          // Already applied optimistically. If the host recorded it differently (its clock
-          // is authoritative), rewind to that point and take the host's version.
-          if (!sameAction(session.actions[msg.index], msg.action)) {
-            try {
-              const base: Session = {
-                ...session,
-                timeline: session.timeline.slice(0, msg.index + 1),
-                actions: session.actions.slice(0, msg.index),
-              };
-              this.set({ session: perform(base, msg.action) });
-            } catch {
-              this.requestSync();
-            }
-          }
-          return;
-        }
-        if (msg.index > len) return this.requestSync();
-        try {
-          this.set({ session: perform(session, msg.action) });
-        } catch {
-          this.requestSync();
-        }
+      case "beat":
+        if (msg.epoch !== this.epoch || msg.rev > this.rev || this.view.status !== "online") this.hello();
+        return;
+      case "act":
+        if (msg.epoch === this.epoch && msg.rev <= this.rev) return;
+        if (msg.epoch !== this.epoch || msg.rev !== this.rev + 1 || !this.applyAct(msg)) return this.hello();
+        this.rev = msg.rev;
+        return;
+      case "ack": {
+        const p = this.pending.find((x) => x.rid === msg.rid);
+        this.pending = this.pending.filter((x) => x !== p);
+        // Refused: our optimistic move has to go. The host sends a snapshot along; in case
+        // it already arrived (or never will), ask again.
+        if (p && !msg.ok) this.hello();
         return;
       }
       case "closed":
-        this.closedByHost = true;
-        window.clearTimeout(this.retryTimer);
-        this.set({ status: "lost", error: "The host closed the room." });
-        this.conn?.close();
-        this.conn = null;
-        return;
+        this.end("The host closed the room.");
+    }
+  }
+
+  private end(error: string) {
+    this.pending = [];
+    this.set({ status: "closed", error });
+  }
+
+  private applyAct(msg: Extract<HostMsg, { t: "act" }>): boolean {
+    const session = this.view.session;
+    if (!session || msg.gameId !== this.view.gameId || msg.index > session.actions.length) return false;
+    try {
+      const action = decodeAction(msg.action);
+      // Our own move is already on the board, but the host's version (its clock) counts.
+      const base =
+        msg.index < session.actions.length
+          ? {
+              ...session,
+              timeline: session.timeline.slice(0, msg.index + 1),
+              actions: session.actions.slice(0, msg.index),
+            }
+          : session;
+      if (base !== session && sameAction(session.actions[msg.index], action)) return true;
+      this.set({ session: performOn(base, action), turnStart: Date.now() });
+      return true;
+    } catch {
+      return false;
     }
   }
 
   private applySnap(snap: Snapshot) {
-    let session = this.view.session;
-    if (!snap.seats) {
-      session = null;
-    } else {
-      const sameGame = session && snap.gameId === this.view.gameId;
-      const local = session?.actions ?? [];
-      const prefixOk =
-        sameGame && local.length <= snap.actions.length && local.every((a, i) => sameAction(a, snap.actions[i]));
-      try {
-        if (session && prefixOk) {
-          let s: Session = { ...session, seats: snap.seats };
-          for (const a of snap.actions.slice(local.length)) s = perform(s, a);
-          session = s;
-        } else {
-          session = buildSession(snap.seats, validTimeControl(snap.timeControl), snap.actions);
-        }
-      } catch {
-        session = null;
+    const old = this.view.session;
+    let session: Session | null = null;
+    let turnStart = Date.now() - (snap.spent || 0);
+    if (snap.seats) {
+      const incoming = snap.actions.map(decodeAction);
+      const local = old && snap.gameId === this.view.gameId ? old.actions : null;
+      const agrees = (n: number) => !!local && incoming.slice(0, n).every((a, i) => sameAction(a, local[i]));
+      const ownMovePending =
+        local?.length === incoming.length + 1 &&
+        this.pending.some((p) => p.req.op === "act" && p.req.gameId === snap.gameId && p.req.index === incoming.length);
+      if (old && local && ownMovePending && agrees(incoming.length)) {
+        // Sent just before our move reached the host: don't make the piece jump back.
+        session = { ...old, seats: snap.seats };
+        turnStart = this.view.turnStart;
+      } else if (old && local && local.length <= incoming.length && agrees(local.length)) {
+        session = { ...old, seats: snap.seats };
+        for (const a of incoming.slice(local.length)) session = performOn(session, a);
+      } else {
+        session = buildSession(snap.seats, validTimeControl(snap.timeControl), incoming);
       }
     }
     this.set({
@@ -881,55 +861,42 @@ export class ClientRoom extends Room {
       gameId: snap.gameId,
       timeControl: validTimeControl(snap.timeControl),
       session,
+      turnStart,
     });
   }
 
-  private requestSync() {
-    this.send({ t: "resync" });
+  private request(req: Request) {
+    if (!this.hostId) return;
+    const p: Pending = { rid: Math.random().toString(36).slice(2), req, sentAt: Date.now(), tries: 0 };
+    // A newer seat request replaces an unanswered older one.
+    this.pending = req.op === "act" ? [...this.pending, p] : [...this.pending.filter((x) => x.req.op === "act"), p];
+    this.mesh.send(this.hostId, { t: "req", rid: p.rid, req } satisfies ClientMsg);
   }
 
-  private send(msg: ClientMsg) {
-    if (this.conn?.open) this.conn.send(msg);
-  }
-
-  claim(p: Player) {
-    this.send({ t: "claim", seat: p });
+  claim(seat: Player) {
+    this.request({ op: "claim", seat });
   }
 
   unclaim() {
-    this.send({ t: "unclaim" });
+    this.request({ op: "unclaim" });
   }
 
   submit(action: Action, expectIndex: number) {
     const session = this.view.session;
     if (!session || expectIndex !== session.actions.length || this.view.status !== "online") return;
     try {
-      // Optimistic: show our own move at once; the host confirms or resyncs us.
-      this.set({ session: perform(session, action) });
+      // Optimistic: show our own move at once; the host confirms or corrects us.
+      this.set({ session: performOn(session, action), turnStart: Date.now() });
     } catch {
       return;
     }
-    this.send({ t: "act", gameId: this.view.gameId, index: expectIndex, action });
+    this.request({ op: "act", gameId: this.view.gameId, index: expectIndex, action: encodeAction(action) });
   }
 
   leave() {
-    this.send({ t: "bye" });
-    this.disposed = true;
-    window.clearTimeout(this.retryTimer);
-    window.clearTimeout(this.brokerTimer);
-    window.clearInterval(this.watchdog);
-    window.removeEventListener("pagehide", this.onPageHide);
-    const peer = this.peer;
-    window.setTimeout(() => peer?.destroy(), 250);
+    if (this.hostId && this.view.status !== "closed") this.mesh.send(this.hostId, { t: "bye" } satisfies ClientMsg);
+    this.dispose();
   }
 }
 
 export type AnyRoom = HostRoom | ClientRoom;
-
-/** Room code from a `#/room/CODE` link, if present. */
-export function codeFromHash(hash = window.location.hash): string | null {
-  const m = /^#\/room\/([A-Za-z0-9]+)/.exec(hash);
-  if (!m) return null;
-  const code = normalizeCode(m[1]);
-  return isValidCode(code) ? code : null;
-}

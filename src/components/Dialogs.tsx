@@ -100,7 +100,6 @@ export function GameOverDialog({
           </div>
         )}
       </div>
-      <p className="eyebrow">Game over</p>
       <h2 className="gameover-title">
         {winner !== null ? (
           <>
@@ -112,7 +111,7 @@ export function GameOverDialog({
       </h2>
       <p className="gameover-sub">
         {result.kind === "win"
-          ? `Most points · ${END_TEXT[result.reason]} after ${state.history.length} moves.`
+          ? `Most points · ${END_TEXT[result.reason]} after ${state.history.length} ${state.history.length === 1 ? "move" : "moves"}.`
           : `Level on points · ${END_TEXT[result.reason]}.`}
       </p>
       <ol className="placings">
@@ -122,7 +121,7 @@ export function GameOverDialog({
           return (
             <li key={p} style={{ "--pc": PLAYER_META[p].color } as CSSProperties}>
               <span className="placing-rank">{place}</span>
-              <span className="standing-dot" />
+              <span className="dot" />
               <span className="placing-name">{seatName(seats, p)}</span>
               <span className="placing-note">{elim ? REASON[elim.reason] : winner === p ? "winner" : "survived"}</span>
               <span className="placing-score">{state.scores[p]}</span>
@@ -151,8 +150,7 @@ export function GameOverDialog({
 export function RulesDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal onClose={onClose} label="How to play" className="rules">
-      <p className="eyebrow">How to play</p>
-      <h2 className="rules-title">The rules, briefly</h2>
+      <h2 className="rules-title">How to play</h2>
       <div className="rules-grid">
         <section>
           <h3>The board</h3>
@@ -236,7 +234,7 @@ export function Toasts({ toasts }: { toasts: Toast[] }) {
     <div className="toasts" role="status" aria-live="polite">
       {toasts.map((t) => (
         <div key={t.id} className="toast" style={{ "--pc": t.color } as CSSProperties}>
-          <span className="standing-dot" />
+          <span className="dot" />
           {t.text}
         </div>
       ))}

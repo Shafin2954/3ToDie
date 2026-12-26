@@ -6,6 +6,7 @@ import { PLAYER_META, isBot, seatName } from "../game/players";
 import { buzz, playSound } from "../game/sound";
 import { CRITICAL_MS, warnAtMs } from "../game/clock";
 import { type Action, type Session, current } from "../game/store";
+import { clearTimer, setTimer } from "../net/timers";
 import { Board } from "./Board";
 import { GameOverDialog, type Toast, Toasts } from "./Dialogs";
 import { SelfClock, type SelfClockData, Sidebar } from "./Sidebar";
@@ -42,6 +43,8 @@ interface Props {
   banner?: ReactNode;
   /** Sound + tab-title nudge when it becomes your turn (online play). */
   notifyTurn?: boolean;
+  /** Online: when the current turn began, so a rejoining player sees the right time. */
+  turnStart?: number;
   gameOver: { onRematch?: () => void; onNewSetup: () => void; newSetupLabel?: string; note?: string };
   /** Pausing is only offered for local all-bot games. */
   canPause?: boolean;
@@ -61,7 +64,7 @@ export function GameView(props: Props) {
   const toastId = useRef(0);
 
   // ── Clocks: remaining time is stored per turn; this device times the current turn.
-  const anchor = useRef<{ state: GameState; start: number }>({ state, start: Date.now() });
+  const anchor = useRef<{ state: GameState; start: number }>({ state, start: props.turnStart ?? Date.now() });
   if (anchor.current.state !== state) anchor.current = { state, start: Date.now() };
   const pausedAt = useRef<number | null>(null);
   const clockPaused = paused && allBotsLocal(props.canPause, seats);
@@ -149,7 +152,7 @@ export function GameView(props: Props) {
     if (!runBots || state.result) return;
     const seat = seats[state.turn];
     if (!isBot(seat) || (allBots && paused)) return;
-    const timer = window.setTimeout(() => {
+    const timer = setTimer(() => {
       if (canClaimWin(state)) {
         submit({ type: "claim" }, state);
         return;
@@ -157,7 +160,7 @@ export function GameView(props: Props) {
       const move = chooseMove(state, seat.kind === "hard" ? "hard" : "easy");
       if (move) submit({ type: "move", move, elapsed: elapsedNow() }, state);
     }, BOT_DELAY_MS);
-    return () => window.clearTimeout(timer);
+    return () => clearTimer(timer);
     // elapsedNow reads refs only
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runBots, state, seats, allBots, paused, submit]);
@@ -166,8 +169,8 @@ export function GameView(props: Props) {
   useEffect(() => {
     if (!runBots || !clockLive || !state.clock) return;
     const left = state.clock.remaining[state.turn] - elapsedNow();
-    const timer = window.setTimeout(() => submit({ type: "timeout" }, state), Math.max(0, left) + 60);
-    return () => window.clearTimeout(timer);
+    const timer = setTimer(() => submit({ type: "timeout" }, state), Math.max(0, left) + 60);
+    return () => clearTimer(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runBots, clockLive, state, submit]);
 

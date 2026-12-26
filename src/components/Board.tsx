@@ -40,12 +40,6 @@ interface Drag {
 
 const FILES = "abcdefghijklmn";
 
-/** Screen positions of the cross's outer corners, which get rounded. */
-const ROUNDED: Record<string, string> = {
-  "0,3": "rtl", "0,10": "rtr", "3,0": "rtl arm", "3,13": "rtr arm",
-  "10,0": "rbl arm", "10,13": "rbr arm", "13,3": "rbl", "13,10": "rbr",
-};
-
 function squareFromPoint(x: number, y: number): number | null {
   const el = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-sq]");
   if (!el) return null;
@@ -236,7 +230,6 @@ export function Board({ state, seats, view, interactive, thinking, offline, cloc
                   light ? "light" : "dark",
                   ownPiece(sq) && interactive ? "own" : "",
                   target ? "target" : "",
-                  ROUNDED[`${sr},${scol}`] ?? "",
                 ].join(" ")}
                 style={{ gridRow: sr + 1, gridColumn: scol + 1 }}
               >

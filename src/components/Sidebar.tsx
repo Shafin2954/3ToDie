@@ -57,22 +57,23 @@ function toRows(history: MoveRecord[]): Row[] {
   return rows;
 }
 
-function headline(state: GameState, seats: Seat[], paused: boolean): { title: string; sub: string; color: string } {
+function headline(state: GameState, seats: Seat[], paused: boolean): { title: string; sub: string; color: string; ink: string } {
   if (state.result?.kind === "win") {
     const w = state.result.winner;
-    return { title: `${seatName(seats, w)} wins`, sub: `Most points · ${state.scores[w]}`, color: PLAYER_META[w].color };
+    return { title: `${seatName(seats, w)} wins`, sub: `Most points · ${state.scores[w]}`, color: PLAYER_META[w].color, ink: PLAYER_META[w].text };
   }
   if (state.result?.kind === "draw") {
-    return { title: "Draw", sub: "Level on points", color: "var(--text-2)" };
+    return { title: "Draw", sub: "Level on points", color: "var(--paper)", ink: "var(--ink)" };
   }
   const p = state.turn;
   const check = isInCheck(state, p);
   const seat = seats[p];
-  if (paused) return { title: "Paused", sub: `${seatName(seats, p)} is next to move`, color: PLAYER_META[p].color };
+  if (paused) return { title: "Paused", sub: `${seatName(seats, p)} is next to move`, color: PLAYER_META[p].color, ink: PLAYER_META[p].text };
   return {
     title: isBot(seat) ? `${seatName(seats, p)} is thinking` : `${seatName(seats, p)} to move`,
-    sub: check ? "In check — protect the king" : `${PLAYER_META[p].label} · ${isBot(seat) ? `bot (${seat.kind})` : "player"}`,
+    sub: check ? "In check! Protect the king" : `${PLAYER_META[p].label} · ${isBot(seat) ? `bot (${seat.kind})` : "player"}`,
     color: PLAYER_META[p].color,
+    ink: PLAYER_META[p].text,
   };
 }
 
@@ -114,8 +115,7 @@ export function Sidebar(props: Props) {
 
   return (
     <aside className="sidebar">
-      <section className={`status${check ? " is-check" : ""}`} style={{ "--pc": h.color } as CSSProperties}>
-        <span className="status-bar" />
+      <section className={`status${check ? " is-check" : ""}`} style={{ "--pc": h.color, "--pc-ink": h.ink } as CSSProperties}>
         <div>
           <h2 className="status-title">{h.title}</h2>
           <p className="status-sub">{h.sub}</p>
@@ -147,7 +147,6 @@ export function Sidebar(props: Props) {
             </>
           ) : (
             <span className="review-live">
-              <span className="live-dot" aria-hidden="true" />
               Live{review.totalPly > 0 ? ` · move ${review.totalPly}` : ""}
             </span>
           )}
@@ -249,7 +248,7 @@ export function Sidebar(props: Props) {
 
       {props.canClaim && !review.reviewing && (
         <button type="button" className="btn btn-claim" onClick={props.onClaim}>
-          Claim win — you lead by 21+
+          Claim the win: you lead by 21+
         </button>
       )}
 
@@ -338,7 +337,7 @@ function Standing({
       className={`standing${out ? " is-out" : ""}${onMove ? " on-move" : ""}`}
       style={{ "--pc": meta.color, "--pc-ink": meta.text } as CSSProperties}
     >
-      <span className="standing-dot" />
+      <span className="dot" />
       <span className="standing-name">{seatName(seats, p)}</span>
       {offline && !out && <span className="standing-flag" title="Disconnected">offline</span>}
       {clock !== null && !out && (

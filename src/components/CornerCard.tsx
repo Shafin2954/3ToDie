@@ -55,7 +55,7 @@ export function CornerCard({ player, seat, state, inCheck, thinking, offline, cl
     status = "Disconnected";
     tone = "out";
   } else if (inCheck) {
-    status = onMove ? "In check — move!" : "In check";
+    status = onMove ? "In check!" : "In check";
     tone = "check";
   } else if (onMove) {
     status = thinking ? "Thinking" : "To move";
@@ -68,7 +68,7 @@ export function CornerCard({ player, seat, state, inCheck, thinking, offline, cl
 
   return (
     <div
-      className={`corner${onMove ? " on-move" : ""}${out ? " is-out" : ""}${winner ? " is-winner" : ""}`}
+      className={`corner${clock != null && !out ? " has-clock" : ""}${onMove ? " on-move" : ""}${out ? " is-out" : ""}${winner ? " is-winner" : ""}`}
       data-player={player}
       style={{ ...cornerStyle(player, view), "--pc": meta.color, "--pc-ink": meta.text, "--pc-text": meta.textColor } as CSSProperties}
     >
@@ -89,7 +89,6 @@ export function CornerCard({ player, seat, state, inCheck, thinking, offline, cl
           <span className="pts">pts</span>
         </div>
         <div className={`corner-status ${tone}`}>
-          {tone === "move" && <span className="pulse" />}
           {status}
           {thinking && (
             <span className="dots" aria-hidden="true">

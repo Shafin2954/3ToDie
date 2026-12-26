@@ -1,11 +1,11 @@
 import { type CSSProperties, useCallback, useEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import { type Player, PLAYERS } from "./engine/board";
+import { PLAYERS } from "./engine/board";
 import type { GameState, TimeControl } from "./engine/rules";
 import { GameView, type Prefs } from "./components/GameView";
 import { RulesDialog } from "./components/Dialogs";
 import { BookIcon, PlusIcon, SoundIcon } from "./components/Icons";
-import { ConnectionBanner, Lobby, OnlineHome, RoomPanel } from "./components/Online";
-import { Setup, type SetupMode } from "./components/Setup";
+import { ConnectionBanner, Joining, Lobby, OnlineHome, RoomPanel, lobbySeats } from "./components/Online";
+import { Setup, type SetupMode, TableLayout } from "./components/Setup";
 import { PLAYER_META, type Seat, applyArmies, defaultSeats, isBot } from "./game/players";
 import { DEFAULT_THEME, themeById } from "./game/themes";
 import { ThemePicker } from "./components/ThemePicker";
@@ -23,8 +23,10 @@ import {
   type NetView,
   ClientRoom,
   HostRoom,
+  claimHosting,
   cleanName,
   codeFromHash,
+  randomCode,
   savedHostRoom,
 } from "./net/online";
 
@@ -41,11 +43,36 @@ function setHash(code: string | null) {
   window.history.replaceState(null, "", code ? url.toString() : url.pathname + url.search);
 }
 
+/** Keeps the screen on while in a room: a locked phone drops out of the game. */
+function useWakeLock(active: boolean) {
+  useEffect(() => {
+    if (!active || !("wakeLock" in navigator)) return;
+    let lock: WakeLockSentinel | null = null;
+    let done = false;
+    const request = () => {
+      if (document.visibilityState !== "visible") return;
+      navigator.wakeLock.request("screen").then(
+        (l) => (done ? void l.release() : void (lock = l)),
+        () => {}, // e.g. battery saver
+      );
+    };
+    request();
+    document.addEventListener("visibilitychange", request);
+    return () => {
+      done = true;
+      document.removeEventListener("visibilitychange", request);
+      void lock?.release();
+    };
+  }, [active]);
+}
+
 export default function App() {
   const [session, dispatch] = useReducer(sessionReducer, null, restoreSession);
   const [screen, setScreen] = useState<"home" | "local" | "online">("home");
-  const [setupMode, setSetupMode] = useState<SetupMode>(() => (codeFromHash() ? "online" : "local"));
-  const [joinCode, setJoinCode] = useState(() => codeFromHash() ?? "");
+  const [setupMode, setSetupMode] = useState<SetupMode>(() =>
+    !codeFromHash() && load("3todie:mode") === "local" ? "local" : "online",
+  );
+  const [invite, setInvite] = useState(codeFromHash);
   const [name, setName] = useState(() => load<string>("3todie:name") ?? "");
   const [prefs, setPrefsState] = useState<Prefs>(() => ({
     sound: true,
@@ -69,6 +96,8 @@ export default function App() {
   }, [inGame]);
   useEffect(() => persistSession(session), [session]);
   useEffect(() => save("3todie:name", name), [name]);
+  useEffect(() => save("3todie:mode", setupMode), [setupMode]);
+  useWakeLock(screen === "online");
 
   // ── Online rooms ─────────────────────────────────────────────────────────
   const openRoom = useCallback((r: AnyRoom) => {
@@ -77,27 +106,31 @@ export default function App() {
     setHash(r.view.code);
   }, []);
 
-  const createRoom = () => openRoom(new HostRoom(name));
-  const joinRoom = (code: string) => openRoom(new ClientRoom(code, name));
-  const resumeHost = () => {
-    const saved = savedHostRoom();
-    if (saved) openRoom(new HostRoom(name || saved.name, saved));
+  const createRoom = async () => {
+    const code = randomCode();
+    openRoom(new HostRoom(name, { code, release: (await claimHosting(code)) ?? undefined }));
   };
+  const joinRoom = (code: string) => openRoom(new ClientRoom(code, name));
+  /** Reopens our own room, or joins it as a guest if another tab is already hosting it. */
+  const resumeHost = useCallback(
+    async (as: string) => {
+      const saved = savedHostRoom();
+      if (!saved) return;
+      const release = await claimHosting(saved.code);
+      openRoom(release ? new HostRoom(as || saved.name, { resume: saved, release }) : new ClientRoom(saved.code, as || saved.name));
+    },
+    [openRoom],
+  );
 
   const leaveRoom = useCallback(() => {
     room?.leave();
     setRoom(null);
     setHash(null);
+    setInvite(null);
     setScreen("home");
     setSetupMode("online");
     setConfirmLeave(false);
   }, [room]);
-
-  // Keep the hash in sync if a fresh room had to pick a new code.
-  const roomCode = view?.code;
-  useEffect(() => {
-    if (roomCode) setHash(roomCode);
-  }, [roomCode]);
 
   // Opening a room link: rejoin as host if it's our room, or join straight away if we know our name.
   const booted = useRef(false);
@@ -107,15 +140,16 @@ export default function App() {
     const code = codeFromHash();
     if (!code) return;
     const saved = savedHostRoom();
-    if (saved && saved.code === code) openRoom(new HostRoom(saved.name, saved));
-    else if (cleanName(load<string>("3todie:name") ?? "")) openRoom(new ClientRoom(code, load<string>("3todie:name")!));
-  }, [openRoom]);
+    const known = cleanName(load<string>("3todie:name") ?? "");
+    if (saved && saved.code === code) void resumeHost(saved.name);
+    else if (known) openRoom(new ClientRoom(code, known));
+  }, [openRoom, resumeHost]);
 
   useEffect(() => {
     const onHash = () => {
       const code = codeFromHash();
       if (code && !room) {
-        setJoinCode(code);
+        setInvite(code);
         setSetupMode("online");
         setScreen("home");
       }
@@ -155,9 +189,6 @@ export default function App() {
   // ── Chrome ───────────────────────────────────────────────────────────────
   const localState = session ? current(session) : null;
   const onlineSession = view?.phase === "game" ? view.session : null;
-  const activeState =
-    screen === "local" ? localState : screen === "online" && onlineSession ? current(onlineSession) : null;
-  const accent: Player | null = activeState && !activeState.result ? activeState.turn : null;
   const canResume = !!localState && !localState.result && localState.history.length > 0;
   const savedHost = savedHostRoom();
 
@@ -177,7 +208,7 @@ export default function App() {
       />
     );
   } else if (screen === "online" && room && view) {
-    const banner = <ConnectionBanner view={view} onLeave={leaveRoom} onRetry={() => room.retry()} />;
+    const banner = <ConnectionBanner view={view} onLeave={leaveRoom} />;
     if (onlineSession) {
       const connected = new Set(view.members.filter((m) => m.connected).map((m) => m.id));
       const offline = onlineSession.seats.map((s) => s.kind === "human" && !!s.owner && !connected.has(s.owner));
@@ -193,6 +224,7 @@ export default function App() {
           prefs={prefs}
           setPrefs={setPrefs}
           notifyTurn
+          turnStart={view.turnStart}
           banner={banner}
           sidebarExtra={<RoomPanel view={view} room={room} />}
           gameOver={
@@ -202,17 +234,22 @@ export default function App() {
           }
         />
       );
+    } else if (view.members.length === 0 || view.status === "closed") {
+      content = (
+        <main className="main">
+          <Joining view={view} onLeave={leaveRoom} />
+        </main>
+      );
     } else {
       content = (
-        <main className="main main-setup">
+        <TableLayout seats={lobbySeats(view)}>
           {banner}
-          {view.status !== "error" && <Lobby view={view} room={room} onLeave={leaveRoom} />}
-        </main>
+          <Lobby view={view} room={room} onLeave={leaveRoom} />
+        </TableLayout>
       );
     }
   } else {
     content = (
-      <main className="main main-setup">
         <Setup
           mode={setupMode}
           onMode={setSetupMode}
@@ -225,15 +262,18 @@ export default function App() {
             <OnlineHome
               name={name}
               onName={setName}
-              joinCode={joinCode}
+              invite={invite}
+              onDismissInvite={() => {
+                setInvite(null);
+                setHash(null);
+              }}
               resumeCode={savedHost?.code ?? null}
-              onCreate={createRoom}
+              onCreate={() => void createRoom()}
               onJoin={joinRoom}
-              onResume={resumeHost}
+              onResume={() => void resumeHost(name)}
             />
           }
         />
-      </main>
     );
   }
 
@@ -245,7 +285,6 @@ export default function App() {
       className="app"
       style={
         {
-          "--accent": accent !== null ? PLAYER_META[accent].color : "#8b8fa3",
           "--sq-light": theme.light,
           "--sq-dark": theme.dark,
           "--coord-light": theme.coordOnLight,
@@ -253,16 +292,6 @@ export default function App() {
         } as CSSProperties
       }
     >
-      <div className="ambient" aria-hidden="true">
-        {PLAYERS.map((p) => (
-          <span
-            key={p}
-            className={`ambient-glow g${p}`}
-            style={{ background: PLAYER_META[p].color, opacity: accent === p ? 0.14 : 0 }}
-          />
-        ))}
-      </div>
-
       <header className="topbar">
         <button
           type="button"
