@@ -8,14 +8,14 @@ import { type AnyRoom, ClientRoom, HostRoom, decodeAction, encodeAction, normali
 
 /** An in-memory relay that can lose, delay, reorder and repeat messages, or go down. */
 const net = { loss: 0, delay: 20, jitter: 0, repeat: 0 };
-let nodes: { topic: string; get: (e: RelayEvent) => void; status: () => void; up: boolean }[] = [];
+let nodes: { topic: string; get: (e: RelayEvent) => void; status: () => void; up: boolean; mute?: boolean }[] = [];
 /** Like some real relays, new subscribers get the last few messages again. */
 let recent: { topic: string; e: RelayEvent }[] = [];
 let seed = 1;
 const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 
 setBusFactory((topic, get, status) => {
-  const node = { topic, get, status, up: false };
+  const node: (typeof nodes)[number] = { topic, get, status, up: false };
   nodes.push(node);
   setTimeout(() => {
     node.up = true;
@@ -29,7 +29,7 @@ setBusFactory((topic, get, status) => {
       nodes = nodes.filter((n) => n !== node);
     },
     publish(e) {
-      if (!node.up) return;
+      if (!node.up || node.mute) return;
       recent = [...recent.slice(-30), { topic, e }];
       for (const n of nodes) {
         if (n.topic !== topic) continue;
@@ -110,6 +110,21 @@ describe("online rooms", () => {
     expect(guest.view.status).toBe("online");
     expect(host.view.members.map((m) => m.name)).toEqual(["Ann", "Bob"]);
     expect(guest.view.slots[1]).toEqual({ kind: "player", owner: guest.view.myId });
+  });
+
+  it("doesn't mistake news about others for being let in", async () => {
+    const host = track(new HostRoom("Ann"));
+    await wait(200);
+    const cat = track(new ClientRoom(host.view.code, "Cat"));
+    node(cat).mute = true; // the host can't hear Cat yet, but Cat hears the room
+    track(new ClientRoom(host.view.code, "Bob"));
+    await wait(1500);
+    expect(host.view.members).toHaveLength(2);
+    expect(cat.view.status).toBe("connecting");
+    node(cat).mute = false;
+    await wait(3000);
+    expect(cat.view.status).toBe("online");
+    expect(host.view.members).toHaveLength(3);
   });
 
   it("lets a guest arrive long before the host", async () => {

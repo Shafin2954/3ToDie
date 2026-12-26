@@ -924,6 +924,11 @@ export class ClientRoom extends Room {
   protected receive(from: string, raw: { t: string }) {
     const msg = raw as HostMsg;
     if (this.view.status === "closed") return;
+    if (msg.t === "snap" && !msg.snap?.members?.some((m) => m.id === this.me.id)) {
+      // News for the others in the room; the host hasn't let us in yet, so keep knocking.
+      if (Date.now() - this.lastHello > 400) this.hello();
+      return;
+    }
     if (this.hostId === null) {
       if (msg.t === "full") return this.end("This room is full.");
       // A beat before we've been let in means the host just came (back) to life.
